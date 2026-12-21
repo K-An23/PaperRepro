@@ -7,7 +7,6 @@ import os
 import tempfile
 import uuid
 from pathlib import Path
-from typing import Iterable
 
 from .schemas import PaperTask, TaskStage, utc_now_iso
 
@@ -67,6 +66,8 @@ class TaskStore:
         return f"{slug}-{uuid.uuid4().hex[:6]}"
 
     def task_dir(self, task_id: str) -> Path:
+        if not task_id or task_id in {".",".."} or not all(c.isalnum() or c == "-" for c in task_id):
+            raise ValueError("无效任务 ID")
         return self.tasks_dir / task_id
 
     def state_path(self, task_id: str) -> Path:

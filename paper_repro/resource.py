@@ -117,7 +117,9 @@ def probe_local_resources() -> ResourceProfile:
 def probe_ssh_resources(ssh_cfg: SSHConfig) -> ResourceProfile:
     runner = SSHRunner(ssh_cfg)
     probe_script = (
-        "import json, os, platform, shutil, subprocess, sys\n"
+        "import json, os, platform, shutil, subprocess, sys, pathlib\n"
+        f"work = pathlib.Path({ssh_cfg.remote_workdir!r}).expanduser()\n"
+        "work.mkdir(parents=True, exist_ok=True)\nos.chdir(work)\n"
         "info = {\n"
         "  'hostname': platform.node(),\n"
         "  'os': f'{platform.system()} {platform.release()}',\n"
@@ -145,9 +147,7 @@ def probe_ssh_resources(ssh_cfg: SSHConfig) -> ResourceProfile:
     )
     py = ssh_cfg.python_bin or "python"
     res = runner.run(f"{py} -", timeout_sec=35, input_text=probe_script)
-    if (res.returncode != 0 or "__JSON__" not in res.stdout) and py == "python3":
-        res = runner.run("python -", timeout_sec=35, input_text=probe_script)
-    if res.returncode != 0 and "__JSON__" not in res.stdout:
+    if res.returncode != 0 or "__JSON__" not in res.stdout:
         raise RuntimeError(f"SSH resource probe failed: {res.stderr or res.stdout}")
 
     info: dict = {}
@@ -178,7 +178,7 @@ def evaluate_resource_fit(
     req: PaperResourceRequirement,
 ) -> AdaptationProposal:
     """Compare available hardware against paper requirement; propose adaptation if insufficient."""
-    avail_vram = profile.total_vram_gb
+    avail_vram = sum(sorted((g.memory_free_mb for g in profile.gpus), reverse=True)[:max(1,req.min_gpus)]) / 1024
     avail_gpus = len(profile.gpus)
 
     if avail_vram >= req.estimated_vram_gb and avail_gpus >= req.min_gpus:
@@ -217,7 +217,7 @@ def evaluate_resource_fit(
             "effective_batch_size": "保持与原论文一致",
             "peft_or_quant": "QLoRA (4-bit NF4) 或 LoRA r=16（若原模型 >7B）; <=3B 可全参+GC",
             "seeds": [42, 123, 456],
-            "eval_protocol": "完整保留原论文主实验与消融评测协议，绝不缩水评估口径",
+            "eval_protocol": "完整保留原论文主实验与消融评测协议，请核对实际脚本是否遵循此设置",
         }
         est_vram = min(round(avail_vram * 0.85, 1), 21.5)
         est_min = round(max(15.0, req.estimated_hours_full * 60.0 * 0.65), 1)
@@ -225,7 +225,7 @@ def evaluate_resource_fit(
             "保持有效 Batch Size、学习率调度、核心方法模块与评测集完全不变，"
             "仅通过梯度检查点、梯度累积与 4-bit/LoRA 降低峰值显存；"
             "若原论文为超大模型(>13B)，建议同族小尺寸基座(如 1.5B–7B)验证方法相对增量与消融方向性。"
-            "主方法相对基线的统计学趋势与消融结论通常高度保真，但绝对分数可能与大模型原表存在比例偏移。"
+            "适配后须重新验证方法趋势和消融归因，绝对分数可能与大模型原表存在偏移。"
         )
     elif avail_vram >= 8.0:
         adapted = {

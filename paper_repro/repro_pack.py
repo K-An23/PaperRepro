@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+import shutil
+import shlex
 import yaml
 from pathlib import Path
 
@@ -16,15 +19,11 @@ def build_reproducibility_yaml(task: PaperTask) -> str:
         "arxiv_id": task.arxiv_id,
         "source_basis": task.artifact.source_basis,
         "repo_url": task.repo_url,
-        "code_commit": task.artifact.code_commit or "local-repro",
+        "code_commit": task.artifact.code_commit or None,
         "seeds": task.artifact.seeds,
-        "deterministic_flags": {
-            "CUBLAS_WORKSPACE_CONFIG": ":4096:8",
-            "PYTHONHASHSEED": str(task.artifact.seeds[0] if task.artifact.seeds else 42),
-            "torch.use_deterministic_algorithms": True,
-            "cudnn.deterministic": True,
-            "cudnn.benchmark": False,
-        },
+        "metrics": [m.model_dump(mode="json") for m in task.metrics],
+        "commands": task.artifact.command_log,
+        "from_command_output": task.evaluated_from_run,
         "hardware": {
             "target": task.resource_profile.target if task.resource_profile else task.execution_target,
             "hostname": task.resource_profile.hostname if task.resource_profile else "",
@@ -44,7 +43,7 @@ def build_dockerfile(task: PaperTask) -> str:
     cuda_base = "pytorch/pytorch:2.4.1-cuda12.4-cudnn9-runtime"
     seed = task.artifact.seeds[0] if task.artifact.seeds else 42
     lines = [
-        f"# Deterministic reproduction container for: {task.title}",
+        f"# Reproduction template for {task.task_id}",
         f"FROM {cuda_base}",
         "",
         "ENV DEBIAN_FRONTEND=noninteractive \\",
@@ -69,10 +68,10 @@ def build_dockerfile(task: PaperTask) -> str:
 
 def build_repro_steps_md(task: PaperTask) -> str:
     lines = [
-        f"# 确定性复现步骤：{task.title}",
+        f"# 实验记录与重放步骤：{task.title}",
         "",
         f"- **任务 ID**：`{task.task_id}`",
-        f"- **基准依据**：`{task.artifact.source_basis}`（若有源码以源码为准、论文为辅）",
+        f"- **声明来源（尚未核实）**：`{task.artifact.source_basis}`（若有源码以源码为准、论文为辅）",
         f"- **随机种子**：`{task.artifact.seeds}`",
         f"- **源码仓库**：{task.repo_url or '无官方源码，按论文方法独立复现'}",
         "",
@@ -105,14 +104,11 @@ def build_repro_steps_md(task: PaperTask) -> str:
         for bf in task.artifact.bug_fixes:
             lines.append(f"- `{bf.file_path}`：{bf.issue} → {bf.fix_summary}")
 
-    lines.extend(["", "## 4. 执行命令（可复现）", "```bash"])
+    lines.extend(["", "## 4. 成功执行的命令（外部数据、模型及依赖需单独准备）", "```bash"])
     if task.artifact.command_log:
         lines.extend(task.artifact.command_log)
     else:
-        lines.extend([
-            f"docker build -t paper-repro-{task.task_id} .",
-            f"docker run --gpus all --rm paper-repro-{task.task_id}",
-        ])
+        lines.append("# 未记录成功命令，无法重放")
     lines.append("```")
 
     if task.metrics:
@@ -125,7 +121,7 @@ def build_repro_steps_md(task: PaperTask) -> str:
         ])
         for m in task.metrics:
             pv = f"{m.paper_value:.4f}" if m.paper_value is not None else "-"
-            rv = f"{m.repro_mean:.4f} ± {m.repro_std:.4f}" if m.repro_mean is not None else "-"
+            rv = f"{m.repro_mean:.4f} ± {m.repro_std:.4f}" if m.repro_std is not None else str(m.repro_mean)
             dp = f"{m.delta_pct:+.2f}%" if m.delta_pct is not None else "-"
             lines.append(f"| {m.experiment_type} | {m.variant_name} | {m.metric_name} | {pv} | {rv} | {dp} | {m.status.value} |")
 
@@ -157,12 +153,19 @@ def materialize_repro_bundle(task: PaperTask, task_dir: Path) -> PaperTask:
     atomic_write_text(repro_dir / "REPRO_STEPS.md", steps_md)
     if not (repro_dir / "requirements.txt").exists():
         atomic_write_text(repro_dir / "requirements.txt", "torch>=2.4\ntransformers>=4.45\npeft>=0.13\npyyaml>=6.0\n")
-    if not (src_dir / "run_repro.sh").exists():
-        cmds = "\n".join(task.artifact.command_log) if task.artifact.command_log else "echo 'Run reproduction script here'"
-        atomic_write_text(
-            src_dir / "run_repro.sh",
-            f"#!/usr/bin/env bash\nset -euo pipefail\nexport PYTHONHASHSEED={task.artifact.seeds[0] if task.artifact.seeds else 42}\n{cmds}\n",
-        )
+    for source in (task_dir / "src").glob("experiment_*.py"):
+        shutil.copyfile(source, src_dir / source.name)
+    settings = task.adaptation.adapted_setting if task.adaptation else {}
+    cmds = "\n".join(task.artifact.command_log) or "echo 'No recorded commands' >&2\nexit 1"
+    atomic_write_text(src_dir / "run_repro.sh",
+        "#!/usr/bin/env bash\nset -euo pipefail\nexport PAPER_REPRO_SETTINGS=" +
+        shlex.quote(json.dumps(settings)) + "\n" + cmds + "\n")
+    atomic_write_text(repro_dir / "replay.py",
+        "import os, pathlib, subprocess\nos.chdir(pathlib.Path(__file__).resolve().parent)\n"
+        f"os.environ['PAPER_REPRO_SETTINGS'] = {json.dumps(settings)!r}\n"
+        f"commands = {task.artifact.command_log!r}\n"
+        "if not commands: raise SystemExit('No recorded commands')\n"
+        "for cmd in commands: subprocess.run(cmd, shell=True, check=True)\n")
 
     task.artifact.reproducibility_yaml = repro_yaml
     task.artifact.dockerfile = dockerfile

@@ -202,3 +202,18 @@ body {
   .workspace-split { grid-template-columns: 1fr; }
   .kpi-grid { grid-template-columns: repeat(2, 1fr); }
 }
+
+.topbar,.nav-tabs,.panel-header,.topbar-actions { flex-wrap:wrap }
+.workspace-split > *, .kb-card, .panel, .form-grid > * { min-width:0; overflow-wrap:anywhere }
+.detail-section {overflow-x:auto}
+.toast {max-width:90vw; overflow-wrap:anywhere}
+@media(max-width:600px) {
+  .workspace-split,.kb-grid,.form-grid {grid-template-columns:minmax(0,1fr)}
+  .nav-tabs {max-width:100%}
+  .input-select {max-width:100%}
+  .panel-header {gap:8px}
+}
+#kb-export-banner code { white-space:normal; overflow-wrap:anywhere; word-break:break-all }
+.panel-header > *, .toolbar {min-width:0;max-width:100%}
+.code-tabs {flex-wrap:wrap}
+#view-kb .input-select {min-width:0;width:100%;max-width:260px}

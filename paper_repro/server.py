@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -47,11 +47,12 @@ class AdaptationDecisionRequest(BaseModel):
 class ExecuteCommandRequest(BaseModel):
     command: str
     stage: TaskStage = TaskStage.RUNNING_MAIN
-    timeout_sec: int = 1800
+    timeout_sec: int = Field(default=1800, ge=1)
+    script_path: str = ""
 
 
 class EvaluateMetricsRequest(BaseModel):
-    metrics: list[MetricRecord]
+    metrics: list[MetricRecord] | None = None
     bug_fixes: list[BugFixRecord] = Field(default_factory=list)
     code_vs_paper_diffs: list[str] = Field(default_factory=list)
 
@@ -65,13 +66,27 @@ class KBBatchIngestRequest(BaseModel):
 
 
 def create_app(workspace: Path | None = None) -> FastAPI:
-    app = FastAPI(title="PaperRepro API", version="0.1.0")
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"],
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
+    app = FastAPI(title="PaperRepro API", version="0.2.0")
+
+    @app.middleware("http")
+    async def same_origin(request, call_next):
+        origin = request.headers.get("origin")
+        if origin and origin != f"{request.url.scheme}://{request.headers.get('host')}":
+            return JSONResponse({"detail":"不接受跨站请求"}, status_code=403)
+        return await call_next(request)
+
+    @app.exception_handler(ValueError)
+    async def bad_input(request, exc):
+        return JSONResponse({"detail":str(exc)}, status_code=400)
+
+    @app.exception_handler(FileNotFoundError)
+    async def missing(request, exc):
+        return JSONResponse({"detail":str(exc)}, status_code=404)
+
+    @app.exception_handler(RuntimeError)
+    async def runtime_error(request, exc):
+        return JSONResponse({"detail":str(exc)}, status_code=422)
+
     orch = PaperReproOrchestrator(workspace=workspace)
     app.state.orchestrator = orch
 
@@ -127,7 +142,7 @@ def create_app(workspace: Path | None = None) -> FastAPI:
 
     @app.delete("/api/tasks/{task_id}")
     def delete_task(task_id: str) -> dict:
-        if not orch.store.delete(task_id):
+        if not orch.delete_task(task_id):
             raise HTTPException(status_code=404, detail="Task not found")
         return {"deleted": task_id}
 
@@ -158,6 +173,7 @@ def create_app(workspace: Path | None = None) -> FastAPI:
                 command=req.command,
                 stage=req.stage,
                 timeout_sec=req.timeout_sec,
+                script_path=req.script_path,
             ).model_dump(mode="json")
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc))
@@ -205,6 +221,11 @@ def create_app(workspace: Path | None = None) -> FastAPI:
     def delete_kb_entry(entry_id: str) -> dict:
         if not orch.kb.remove_entry(entry_id):
             raise HTTPException(status_code=404, detail="KB entry not found")
+        for task in orch.store.list_tasks():
+            if task.kb_entry_id == entry_id:
+                task.in_kb = False
+                task.kb_entry_id = None
+                orch.store.save(task)
         return {"deleted": entry_id}
 
     @app.post("/api/demo/load")

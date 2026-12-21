@@ -21,6 +21,7 @@ class TaskStage(str, Enum):
     RUNNING_MAIN = "running_main"
     RUNNING_ABLATION = "running_ablation"
     RUNNING_DIAGNOSTIC = "running_diagnostic"
+    AWAITING_EVALUATION = "awaiting_evaluation"
     EVALUATING = "evaluating"
     COMPLETED = "completed"
     FAILED = "failed"
@@ -45,9 +46,9 @@ class SSHConfig(BaseModel):
     port: int = 22
     user: str = "root"
     key_path: str = ""
-    password: str = ""  # Optional; prefer key auth when available
+    password: str = Field(default="", exclude=True)  # Optional; prefer key auth when available
     remote_workdir: str = "~/paper_repro_runs"
-    python_bin: str = "python3"
+    python_bin: str = "python"
     conda_env: str = ""
 
 
@@ -85,8 +86,8 @@ class ResourceProfile(BaseModel):
 
 
 class PaperResourceRequirement(BaseModel):
-    estimated_vram_gb: float = 24.0
-    min_gpus: int = 1
+    estimated_vram_gb: float = Field(default=24.0, ge=0)
+    min_gpus: int = Field(default=1, ge=0)
     estimated_hours_full: float = 4.0
     base_model: str = ""
     dataset_name: str = ""
@@ -107,6 +108,9 @@ class AdaptationProposal(BaseModel):
 
 
 class MetricRecord(BaseModel):
+    model_config = {"allow_inf_nan": False}
+    dataset: str = ""
+    seeds: list[int] = Field(default_factory=list)
     experiment_type: Literal["main", "ablation", "diagnostic"] = "main"
     variant_name: str
     metric_name: str
@@ -146,14 +150,14 @@ class ValueAssessment(BaseModel):
     one_line_summary: str = ""  # 一句话概括：超越 / 持平 / 不如
     value_decision: ValueDecision = ValueDecision.CONDITIONAL
     statistical_support: str = ""
-    solves_claimed_problem: bool = False
+    solves_claimed_problem: bool | None = None
     critical_review: str = ""  # 严格、不谦虚的批判性评判
     recommended_for_kb: bool = False
     caveats: list[str] = Field(default_factory=list)
 
 
 class ReproArtifact(BaseModel):
-    seeds: list[int] = Field(default_factory=lambda: [42, 123, 456])
+    seeds: list[int] = Field(default_factory=list)
     source_basis: Literal["official_code", "paper_from_scratch", "hybrid"] = "paper_from_scratch"
     code_repo_url: str = ""
     code_commit: str = ""
@@ -186,6 +190,10 @@ class PaperTask(BaseModel):
     artifact: ReproArtifact = Field(default_factory=ReproArtifact)
     suggested_categories: list[str] = Field(default_factory=list)
     in_kb: bool = False
+    is_demo: bool = False
+    metrics_from_commands: bool = False
+    evaluated_from_run: bool = False
+    assessment_version: int = 0
     kb_entry_id: str | None = None
     logs: list[str] = Field(default_factory=list)
     error: str = ""
@@ -194,6 +202,7 @@ class PaperTask(BaseModel):
 
 
 class KBEntry(BaseModel):
+    verified: bool = False
     entry_id: str
     task_id: str
     title: str

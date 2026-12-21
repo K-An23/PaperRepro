@@ -1,3 +1,4 @@
+window.addEventListener("unhandledrejection", e => toast(e.reason.message || String(e.reason)));
 const state = {
   tasks: [],
   taxonomy: [],
@@ -68,9 +69,9 @@ function verdictLabel(v) {
 
 function valueLabel(v) {
   return {
-    valuable: "有价值 · 推荐入库",
+    valuable: "有价值",
     conditional: "有条件价值",
-    not_valuable: "严格否决 · 不推荐",
+    not_valuable: "当前证据不支持",
   }[v] || v;
 }
 
@@ -124,10 +125,10 @@ function updateKPIs() {
   const tasks = state.tasks;
   document.getElementById("kpi-total").textContent = tasks.length;
   document.getElementById("kpi-matched").textContent = tasks.filter(
-    (t) => t.assessment && ["surpassed", "matched"].includes(t.assessment.comparison_verdict)
+    (t) => t.assessment_version === 2 && t.assessment && ["surpassed", "matched"].includes(t.assessment.comparison_verdict)
   ).length;
   document.getElementById("kpi-valuable").textContent = tasks.filter(
-    (t) => !t.in_kb && t.assessment && t.assessment.recommended_for_kb
+    (t) => !t.in_kb && t.assessment_version === 2 && t.assessment && t.assessment.recommended_for_kb
   ).length;
   const inkb = tasks.filter((t) => t.in_kb).length;
   document.getElementById("kpi-inkb").textContent = inkb;
@@ -142,14 +143,14 @@ function renderTaskList() {
 
   container.innerHTML = state.tasks
     .map((t) => {
-      const a = t.assessment;
+      const a = t.assessment_version === 2 ? t.assessment : null;
       const checked = state.checkedTaskIds.has(t.task_id) ? "checked" : "";
       const selected = state.selectedTaskId === t.task_id ? "selected" : "";
       const oneLine = a ? a.one_line_summary : `当前阶段：${t.stage}`;
       return `
         <div class="task-card ${selected}" data-id="${esc(t.task_id)}">
           <div class="task-card-top">
-            <input type="checkbox" class="task-chk" data-id="${esc(t.task_id)}" ${checked} />
+            <input type="checkbox" class="task-chk" ${a ? "" : "disabled"} data-id="${esc(t.task_id)}" ${checked} />
             <div class="task-title">${esc(t.title)}</div>
           </div>
           <div class="one-line">${esc(oneLine)}</div>
@@ -193,18 +194,18 @@ function renderDetail() {
   const panel = document.getElementById("detail-panel");
   const t = state.tasks.find((x) => x.task_id === state.selectedTaskId);
   if (!t) {
-    panel.innerHTML = '<div class="empty-state detail-empty">请在左侧选择一篇论文查看复现对比图表、消融归因、严格价值评判与确定性复现资产。</div>';
+    panel.innerHTML = '<div class="empty-state detail-empty">请在左侧选择一篇论文查看复现对比图表、消融归因、严格价值评判与实验重放资产。</div>';
     return;
   }
 
-  const a = t.assessment;
+  const a = t.assessment_version === 2 ? t.assessment : null;
   const audit = t.ablation_audit;
   const adapt = t.adaptation;
   const rp = t.resource_profile;
 
   const codeContent =
     state.activeCodeTab === "steps"
-      ? t.artifact?.repro_steps_md || "复现完成后自动生成确定性复现步骤。"
+      ? t.artifact?.repro_steps_md || "复现完成后自动生成实验重放步骤。"
       : state.activeCodeTab === "dockerfile"
       ? t.artifact?.dockerfile || "复现完成后自动生成 Dockerfile。"
       : state.activeCodeTab === "yaml"
@@ -216,13 +217,13 @@ function renderDetail() {
       <div class="panel-header" style="margin-bottom:8px;">
         <div>
           <h2 style="margin:0;font-size:17px;">${esc(t.title)}</h2>
-          <p class="muted">Task ID: ${esc(t.task_id)} · 基准依据: ${esc(t.artifact?.source_basis || "-")} · 目标: ${esc(t.execution_target)}</p>
+          <p class="muted">Task ID: ${esc(t.task_id)} · 声明的源码来源（未核验）: ${esc(t.artifact?.source_basis || "-")} · 目标: ${esc(t.execution_target)}</p>
         </div>
         <div class="toolbar">
           <button class="btn btn-sm btn-ghost" id="btn-reprobe">重新探查算力</button>
           ${t.in_kb
             ? '<span class="badge b-inkb">已纳入知识库</span>'
-            : '<button class="btn btn-sm btn-primary" id="btn-ingest-one">一键纳入知识库</button>'}
+            : '<button class="btn btn-sm btn-primary" id="btn-ingest-one">确认归档</button>'}
           <button class="btn btn-sm btn-danger" id="btn-delete-task">删除</button>
         </div>
       </div>
@@ -252,7 +253,8 @@ function renderDetail() {
         <h3>复现结论与严格价值判断</h3>
         <div class="alert-box ${a.value_decision === "valuable" ? "alert-ok" : a.value_decision === "conditional" ? "alert-warn" : "alert-danger"}">
           <div style="font-size:14px;font-weight:700;margin-bottom:4px;">一句话概括：${esc(a.one_line_summary)}</div>
-          <div><strong>价值判定：</strong>${valueLabel(a.value_decision)}（解决提出的问题：${a.solves_claimed_problem ? "是" : "否"}）</div>
+          <div><strong>价值判定：</strong>${valueLabel(a.value_decision)}（解决提出的问题：${a.solves_claimed_problem == null ? "证据不足" : a.solves_claimed_problem ? "是" : "否"}）</div>
+          <p>${a.recommended_for_kb ? "用户确认归档后可供 RSI 使用" : "仅供复核与归档，不导出到 RSI"}</p>
           <div style="margin-top:4px;"><strong>统计证据：</strong>${esc(a.statistical_support)}</div>
           <div style="margin-top:6px;"><strong>批判性评判：</strong>${esc(a.critical_review)}</div>
         </div>
@@ -280,7 +282,7 @@ function renderDetail() {
                 <td>${esc(m.variant_name)}</td>
                 <td>${esc(m.metric_name)}</td>
                 <td>${m.paper_value ?? "-"}</td>
-                <td>${m.repro_mean != null ? `${m.repro_mean} ± ${m.repro_std}` : "-"}</td>
+                <td>${m.repro_mean != null ? `${m.repro_mean} ± ${m.repro_std ?? "—"}` : "-"}</td>
                 <td>${m.delta_pct != null ? `${m.delta_pct > 0 ? "+" : ""}${m.delta_pct}%` : "-"}</td>
                 <td><span class="badge b-${m.status}">${verdictLabel(m.status)}</span></td>
               </tr>
@@ -291,16 +293,23 @@ function renderDetail() {
     </div>
 
     <div class="detail-section">
-      <h3>远程/本地执行复现命令</h3>
+      <h3>执行实验与评估</h3>
+      <p class="muted">当前阶段 · ${esc(t.stage)} · 运行目录 ${esc(t.ssh_config?.remote_workdir || "本地任务目录")}</p>
+      ${t.error ? '<p class="alert-box alert-danger">'+esc(t.error)+'</p>' : ''}
+      <p class="muted">可选本机 .py 文件。使用 python {script} main 等命令自动上传并保存脚本。适配设置由脚本读取 PAPER_REPRO_SETTINGS。</p>
+      <input id="exec-script" class="input" placeholder="可选 · 本机 Python 脚本路径" style="width:100%"/>
+      <select id="exec-stage" class="input"><option value="running_main">主实验</option><option value="running_ablation">消融</option><option value="running_diagnostic">补充诊断</option></select>
+      <button class="btn btn-sm btn-primary" id="btn-evaluate">汇总已有指标并评估</button>
+      ${t.artifact?.source_dir ? '<p class="muted">重放包 · '+esc(t.artifact.source_dir)+'</p>' : ''}
       <div class="toolbar">
         <input id="exec-cmd-input" class="input" style="flex:1;" placeholder="如 python run_repro.py --seed 42（输出 PAPER_REPRO_METRIC: {...} 可自动解析）" />
         <button class="btn btn-sm btn-primary" id="btn-run-cmd">执行命令</button>
       </div>
-      ${rp ? `<p class="muted" style="margin-top:6px;">已探查环境：${esc(rp.target)} (${esc(rp.hostname)}) · GPU: ${rp.gpus?.length ? rp.gpus.map((g) => `${g.name} ${Math.round(g.memory_total_mb / 1024)}GB`).join(", ") : "无"}</p>` : ""}
+      ${rp ? `<p class="muted" style="margin-top:6px;">已探查环境：${esc(rp.target)} (${esc(rp.hostname)}) · GPU: ${rp.gpus?.length ? rp.gpus.map((g) => `${g.name} ${(g.memory_free_mb / 1024).toFixed(1)}GB 空闲`).join(", ") : "无"}</p>` : ""}
     </div>
 
     <div class="detail-section">
-      <h3>确定性复现资产与运行日志</h3>
+      <h3>实验重放资产与运行日志</h3>
       <div class="code-tabs">
         <button class="code-tab ${state.activeCodeTab === "steps" ? "active" : ""}" data-ctab="steps">REPRO_STEPS.md</button>
         <button class="code-tab ${state.activeCodeTab === "dockerfile" ? "active" : ""}" data-ctab="dockerfile">Dockerfile</button>
@@ -350,9 +359,10 @@ function renderDetail() {
 
   const btnIngest = document.getElementById("btn-ingest-one");
   if (btnIngest) {
+    btnIngest.disabled = !a || t.stage!=="completed";
     btnIngest.onclick = async () => {
       await api(`/api/tasks/${t.task_id}/kb`, { method: "POST", body: JSON.stringify({}) });
-      toast("已纳入知识库并完成智能分类");
+      toast("已归档，只有符合验证条件的记录会导出至 RSI");
       await refreshAll();
     };
   }
@@ -365,18 +375,39 @@ function renderDetail() {
     await refreshAll();
   };
 
-  document.getElementById("btn-run-cmd").onclick = async () => {
+  const execute = document.getElementById("btn-run-cmd");
+  const evaluate = document.getElementById("btn-evaluate");
+  execute.disabled = !adapt?.approved || !rp || t.stage === "cancelled";
+  evaluate.disabled = !t.metrics.some(m=>m.experiment_type==="main") || ["failed","cancelled","awaiting_adaptation_approval"].includes(t.stage);
+  evaluate.onclick = async () => {
+    evaluate.disabled=true;
+    try {
+      await api("/api/tasks/"+t.task_id+"/evaluate", {method:"POST", body:"{}"});
+      await refreshAll();
+      toast("已按现有实测值重新评估");
+    } finally {evaluate.disabled=false;}
+  };
+  const script = document.getElementById("exec-script");
+  script.value = state.scripts?.[t.task_id] || "";
+  execute.onclick = async () => {
     const cmd = document.getElementById("exec-cmd-input").value.trim();
     if (!cmd) return toast("请输入要执行的命令");
     try {
+      execute.disabled=true;
+      execute.textContent="执行中…";
+      state.scripts ??= {};
+      state.scripts[t.task_id]=script.value.trim();
       toast("正在执行命令...");
       await api(`/api/tasks/${t.task_id}/execute`, {
         method: "POST",
-        body: JSON.stringify({ command: cmd }),
+        body: JSON.stringify({ command: cmd, stage: document.getElementById("exec-stage").value, script_path: script.value.trim() }),
       });
-      toast("命令执行完成");
       await refreshAll();
+      const updated=state.tasks.find(x=>x.task_id===t.task_id);
+      toast(updated.error || updated.logs.at(-1));
     } catch (e) {
+      execute.disabled=false;
+      execute.textContent="执行命令";
       toast("执行失败：" + e.message);
     }
   };
@@ -392,7 +423,7 @@ async function renderKB() {
 
   document.getElementById("kb-count-badge").textContent = data.total_entries || 0;
   document.getElementById("kb-export-banner").innerHTML =
-    `RSI 对接导出文件：<code>${esc(data.rsi_export_path)}</code> · 当前共收录 <strong>${data.total_entries}</strong> 篇已验证复现资产`;
+    `RSI 对接导出文件：<code>${esc(data.rsi_export_path)}</code> · 当前共收录 <strong>${data.total_entries}</strong> 篇归档，只有已验证条目导出`;
 
   const grid = document.getElementById("kb-grid");
   if (!data.entries.length) {
@@ -409,6 +440,7 @@ async function renderKB() {
           <span class="badge b-${e.value_decision}">${valueLabel(e.value_decision)}</span>
           ${(e.categories || []).map((c) => `<span class="badge b-cat">${esc(c)}</span>`).join("")}
         </div>
+        <div class="muted">${e.verified ? "已验证 · 可供 RSI 使用" : "仅归档 · 未导出"}</div>
         <div class="muted"><strong>核心 Insight：</strong>${esc(e.core_insight)}</div>
         <div class="muted"><strong>RSI 模块：</strong>${(e.rsi_modules || []).join(", ")}</div>
         <div class="muted"><strong>复现资产路径：</strong><code>${esc(e.repro_code_dir)}</code></div>
@@ -454,7 +486,7 @@ async function init() {
 
   document.getElementById("chk-select-all").onchange = (e) => {
     state.checkedTaskIds.clear();
-    if (e.target.checked) state.tasks.forEach((t) => state.checkedTaskIds.add(t.task_id));
+    if (e.target.checked) state.tasks.filter(t=>t.assessment_version===2 && t.stage==="completed").forEach((t) => state.checkedTaskIds.add(t.task_id));
     renderTaskList();
   };
 

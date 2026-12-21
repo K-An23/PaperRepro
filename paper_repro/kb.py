@@ -90,12 +90,15 @@ class ReproductionKB:
         atomic_write_json(self.index_path, index_payload)
 
         # Standard export file directly consumable by RSI-Tune Knowledge Base
+        eligible = [e for e in entries if e.verified and e.value_decision != ValueDecision.NOT_VALUABLE]
+        allowed = {e.entry_id for e in eligible}
         rsi_export = {
-            "schema_version": 1,
+            "schema_version": 2,
             "source": "PaperRepro",
             "generated_at": utc_now_iso(),
-            "by_rsi_module": by_rsi_module,
-            "entries": [e.model_dump(mode="json") for e in entries],
+            "by_rsi_module": {k: [v for v in rows if v["entry_id"] in allowed]
+                              for k,rows in by_rsi_module.items()},
+            "entries": [e.model_dump(mode="json") for e in eligible],
         }
         atomic_write_json(self.rsi_export_path, rsi_export)
         return index_payload
@@ -121,6 +124,9 @@ class ReproductionKB:
         entry_id = task.kb_entry_id or f"kb-{uuid.uuid4().hex[:8]}"
         repro_dir = Path(task.artifact.source_dir) if task.artifact.source_dir else Path("")
         entry = KBEntry(
+            verified=bool(task.assessment_version == 2 and task.evaluated_from_run
+                          and not task.is_demo and not task.title.startswith("[示例]")
+                          and task.assessment and task.assessment.recommended_for_kb),
             entry_id=entry_id,
             task_id=task.task_id,
             title=task.title,
@@ -137,7 +143,7 @@ class ReproductionKB:
             applicability_conditions=(
                 [task.adaptation.conclusion_impact_analysis]
                 if task.adaptation and task.adaptation.needed
-                else ["已在完整原论文资源配置下验证"]
+                else ["未降配或手工录入，具体条件见实验记录"]
             ),
             limitations=task.assessment.caveats if task.assessment else [],
             repro_code_dir=str(repro_dir),
@@ -162,7 +168,18 @@ class ReproductionKB:
         self._rebuild_indexes()
         return entry
 
+    def suspend(self, entry_id: str):
+        for entry in self._load_all_entries():
+            if entry.entry_id == entry_id:
+                entry.verified = False
+                atomic_write_json(self.entries_dir / f"{entry_id}.json", entry.model_dump(mode="json"))
+                self._rebuild_indexes()
+                break
+
     def remove_entry(self, entry_id: str) -> bool:
+        import re
+        if not re.fullmatch("kb-[0-9a-f]{8}", entry_id):
+            raise ValueError("无效条目 ID")
         path = self.entries_dir / f"{entry_id}.json"
         if not path.exists():
             return False

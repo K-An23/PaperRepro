@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import json
-import re
+import hashlib
+import functools
 import threading
 from pathlib import Path
 from typing import Any
@@ -26,11 +26,25 @@ from .ssh_runner import SSHRunner, run_local
 from .state import TaskStore
 
 
+def exclusive(fn):
+    @functools.wraps(fn)
+    def wrapped(self, task_id, *args, **kwargs):
+        lock = self._locks.setdefault(task_id, threading.RLock())
+        if not lock.acquire(blocking=False):
+            raise ValueError("任务执行中，请等待完成")
+        try:
+            return fn(self, task_id, *args, **kwargs)
+        finally:
+            lock.release()
+
+    return wrapped
+
+
 class PaperReproOrchestrator:
     def __init__(self, workspace: Path | None = None) -> None:
         self.store = TaskStore(workspace)
         self.kb = ReproductionKB(self.store.workspace)
-        self._active_threads: dict[str, threading.Thread] = {}
+        self._locks = {}
 
     def create_task(
         self,
@@ -45,6 +59,12 @@ class PaperReproOrchestrator:
         requirement: PaperResourceRequirement | None = None,
         initial_metrics: list[MetricRecord] | None = None,
     ) -> PaperTask:
+        if not title.strip():
+            raise ValueError("请填写论文标题")
+        if execution_target not in {"local", "ssh"} or (
+            execution_target == "ssh" and not (ssh_config and ssh_config.host)
+        ):
+            raise ValueError("请检查执行目标和 SSH 主机")
         task_id = self.store.new_task_id(title)
         excerpt = extract_pdf_excerpt(pdf_path) if pdf_path else ""
         if not task_overview and excerpt:
@@ -67,14 +87,22 @@ class PaperReproOrchestrator:
             suggested_categories=cats,
         )
         task.artifact.source_basis = "official_code" if repo_url else "paper_from_scratch"
+        task.is_demo = title.startswith("[示例]")
         task.logs.append(f"[INTAKE] 创建复现任务《{title}》，依据模式：{task.artifact.source_basis}")
         return self.store.save(task)
 
+    @exclusive
     def probe_and_check_resources(self, task_id: str) -> PaperTask:
         """Step 1: Probe hardware & check whether full paper reproduction fits."""
         task = self.store.append_log(task_id, "开始探查目标机器硬件与显存资源...", TaskStage.RESOURCE_CHECK)
+        task.adaptation = task.resource_profile = None
+        task.error = ""
+        self._withdraw(task)
+        task.metrics_from_commands = False
         try:
-            if task.execution_target == "ssh" and task.ssh_config and task.ssh_config.host:
+            if task.execution_target == "ssh":
+                if not task.ssh_config or not task.ssh_config.host:
+                    raise ValueError("缺少 SSH 主机")
                 profile = probe_ssh_resources(task.ssh_config)
             else:
                 profile = probe_local_resources()
@@ -105,6 +133,7 @@ class PaperReproOrchestrator:
             task.logs.append(f"[ERROR] {task.error}")
             return self.store.save(task)
 
+    @exclusive
     def decide_adaptation(
         self,
         task_id: str,
@@ -113,7 +142,11 @@ class PaperReproOrchestrator:
         custom_adapted_setting: dict[str, Any] | None = None,
     ) -> PaperTask:
         task = self.store.load(task_id)
-        if not task.adaptation:
+        if (
+            not task.adaptation
+            or not task.adaptation.needed
+            or task.stage != TaskStage.AWAITING_ADAPTATION_APPROVAL
+        ):
             raise ValueError("当前任务没有待审批的资源适配方案。")
         task.adaptation.approved = approved
         task.adaptation.user_note = user_note
@@ -128,62 +161,138 @@ class PaperReproOrchestrator:
             task.logs.append(f"[REJECTED] 用户拒绝适配方案，任务暂停/取消。备注：{user_note or '无'}")
         return self.store.save(task)
 
-    def execute_command(
-        self,
-        task_id: str,
-        command: str,
-        stage: TaskStage = TaskStage.RUNNING_MAIN,
-        timeout_sec: int = 1800,
-    ) -> PaperTask:
-        """Execute a real reproduction command on local or SSH host and parse JSON metrics if emitted."""
-        task = self.store.load(task_id)
-        if task.adaptation and task.adaptation.needed and not task.adaptation.approved:
-            raise PermissionError("当前任务存在未获用户批准的资源适配方案，禁止擅自运行。")
+    def _withdraw(self, task):
+        task.assessment = task.ablation_audit = None
+        task.evaluated_from_run = False
+        task.assessment_version = 0
+        if task.kb_entry_id:
+            self.kb.suspend(task.kb_entry_id)
+            task.in_kb = False
+            task.logs.append("[KB] 旧记录已保留，暂停导出。请在评估后重新确认。")
 
+    @exclusive
+    def execute_command(self, task_id, command, stage=TaskStage.RUNNING_MAIN, timeout_sec=1800, script_path=""):
+        task = self.store.load(task_id)
+        if (
+            not task.resource_profile
+            or not task.adaptation
+            or task.adaptation.approved is not True
+            or task.stage in (TaskStage.CANCELLED, TaskStage.RESOURCE_CHECK, TaskStage.INTAKE)
+        ):
+            raise PermissionError("请先探查算力并批准所需的适配方案。")
+        if stage not in {TaskStage.RUNNING_MAIN, TaskStage.RUNNING_ABLATION, TaskStage.RUNNING_DIAGNOSTIC}:
+            raise ValueError("无效的实验阶段")
+        if not command.strip() or timeout_sec < 1:
+            raise ValueError("请输入命令和正数超时时间")
+        cfg = task.ssh_config
+        if task.execution_target == "ssh" and not (cfg and cfg.host):
+            raise PermissionError("缺少 SSH 配置")
+        runner = SSHRunner(cfg) if task.execution_target == "ssh" else None
+        # Approval refers to a hardware snapshot. Do not silently use a smaller budget.
+        fresh = probe_ssh_resources(cfg) if runner else probe_local_resources()
+        assigned = sorted((g.memory_free_mb for g in fresh.gpus), reverse=True)[
+            : max(1, task.requirement.min_gpus)
+        ]
+        changed = (
+            fresh.hostname != task.resource_profile.hostname
+            or sum(assigned) / 1024 < task.adaptation.estimated_vram_gb
+            or (not task.adaptation.needed and len(fresh.gpus) < task.requirement.min_gpus)
+        )
+        if changed:
+            task.adaptation = None
+            task.stage = TaskStage.RESOURCE_CHECK
+            task.error = "目标主机或空闲显存已变化，请重新探查和审批"
+            self.store.save(task)
+            raise PermissionError(task.error)
+        task.resource_profile = fresh
+        folder = self.store.task_dir(task_id)
+        if script_path:
+            file = Path(script_path)
+            if file.suffix.lower() != ".py" or not file.is_file() or "{script}" not in command:
+                raise ValueError("请指定可读的 Python 文件，并在命令中使用 {script}")
+            content = file.read_bytes()
+            filename = "experiment_" + hashlib.sha256(content).hexdigest()[:16] + ".py"
+            target = folder / "src" / filename
+            target.parent.mkdir(exist_ok=True)
+            target.write_bytes(content)
+            command = command.replace("{script}", "src/" + filename)
+        elif "{script}" in command:
+            raise ValueError("缺少实验脚本")
+        self._withdraw(task)
         task.stage = stage
-        task.artifact.command_log.append(command)
+        task.error = ""
         task.logs.append(f"[EXEC:{stage.value}] $ {command}")
         self.store.save(task)
+        metrics = []
+        malformed = []
 
-        def _on_line(line: str) -> None:
-            t = self.store.load(task_id)
-            t.logs.append(line)
-            # Parse structured metric lines: PAPER_REPRO_METRIC: {...json...}
-            if "PAPER_REPRO_METRIC:" in line:
-                raw = line.split("PAPER_REPRO_METRIC:", 1)[1].strip()
+        def line_received(line):
+            task.logs.append(line)
+            if line.strip().startswith("PAPER_REPRO_METRIC:"):
                 try:
-                    rec = MetricRecord.model_validate(json.loads(raw))
-                    t.metrics.append(compute_metric_stats(rec))
-                except Exception:
-                    pass
-            self.store.save(t)
+                    metric = MetricRecord.model_validate_json(line.split("PAPER_REPRO_METRIC:", 1)[1])
+                    if not metric.repro_values:
+                        raise ValueError("缺少实测值")
+                    metrics.append(compute_metric_stats(metric))
+                except ValueError as exc:
+                    malformed.append(str(exc))
+            if len(task.logs) % 20 == 0:
+                self.store.save(task)
 
-        if task.execution_target == "ssh" and task.ssh_config and task.ssh_config.host:
-            runner = SSHRunner(task.ssh_config)
-            res = runner.run(command, timeout_sec=timeout_sec, on_line=_on_line)
-        else:
-            res = run_local(command, cwd=self.store.task_dir(task_id), timeout_sec=timeout_sec, on_line=_on_line)
+        try:
+            settings = task.adaptation.adapted_setting
+            if runner:
+                if script_path:
+                    sent = runner.upload_file(target, cfg.remote_workdir.rstrip("/\\") + "/src/" + filename)
+                    if sent.returncode:
+                        raise RuntimeError("上传失败 " + (sent.stderr or sent.stdout)[-500:])
+                res = runner.execute(command, timeout_sec, line_received, settings)
+            else:
+                res = run_local(command, folder, timeout_sec, line_received, settings)
+            if res.returncode:
+                raise RuntimeError(f"命令退出码 {res.returncode} {(res.stderr or res.stdout)[-400:]}")
+            if malformed:
+                raise ValueError("指标行格式错误 " + malformed[0][:400])
+            task.artifact.command_log.append(command)
 
-        task = self.store.load(task_id)
-        if res.returncode != 0:
-            task.stage = TaskStage.FAILED
-            task.error = f"命令退出码 {res.returncode}: {(res.stderr or res.stdout)[-400:]}"
-            task.logs.append(f"[ERROR] {task.error}")
-        else:
-            task.logs.append(f"[DONE:{stage.value}] 命令执行成功 (exit=0)。")
+            def identity(m):
+                return (m.dataset, m.experiment_type, m.variant_name, m.metric_name)
+
+            if metrics:
+                by_key = {identity(m): m for m in task.metrics} if task.metrics_from_commands else {}
+                by_key.update({identity(m): m for m in metrics})
+                task.metrics = list(by_key.values())
+                task.metrics_from_commands = True
+            task.stage = TaskStage.AWAITING_EVALUATION if task.metrics else TaskStage.PLANNING
+            task.logs.append(f"[DONE] 命令执行成功，读取 {len(metrics)} 项指标。")
+        except Exception as exc:
+            task.stage, task.error = TaskStage.FAILED, str(exc)
+            task.metrics_from_commands = False
+            task.logs.append(f"[ERROR] {exc}")
         return self.store.save(task)
 
+    @exclusive
     def record_metrics_and_evaluate(
         self,
         task_id: str,
-        metrics: list[MetricRecord],
+        metrics: list[MetricRecord] | None = None,
         bug_fixes: list[BugFixRecord] | None = None,
         code_vs_paper_diffs: list[str] | None = None,
     ) -> PaperTask:
         """Ingest reproduction metrics (main + ablation + diagnostic), audit ablations, judge value, and pack bundle."""
         task = self.store.load(task_id)
+        if task.stage in {TaskStage.FAILED, TaskStage.CANCELLED, TaskStage.AWAITING_ADAPTATION_APPROVAL}:
+            raise ValueError("请先解决任务错误或完成审批")
+        records = task.metrics if metrics is None else metrics
+        if not any(m.experiment_type == "main" for m in records) or any(not m.repro_values for m in records):
+            raise ValueError("需要有效主实验，且每个指标必须提供实测值")
+        task.metrics = [compute_metric_stats(m) for m in records]
+        if metrics is not None:
+            task.metrics_from_commands = False
+        task.evaluated_from_run = bool(task.metrics_from_commands and task.adaptation and task.adaptation.approved)
+        task.assessment_version = 2
+        task.artifact.seeds = sorted({seed for m in records for seed in m.seeds})
         task.stage = TaskStage.EVALUATING
-        task.metrics = [compute_metric_stats(m) for m in metrics]
         if bug_fixes:
             task.artifact.bug_fixes.extend(bug_fixes)
         if code_vs_paper_diffs:
@@ -193,6 +302,9 @@ class PaperReproOrchestrator:
         assessment = evaluate_paper_value(task.title, task.metrics, ablation_audit)
 
         task.ablation_audit = ablation_audit
+        if task.is_demo or task.title.startswith("[示例]") or not task.evaluated_from_run:
+            assessment.recommended_for_kb = False
+            assessment.caveats.append("示例或手工录入，未验证执行来源")
         task.assessment = assessment
 
         metrics_text = " ".join(f"{m.variant_name} {m.metric_name}" for m in task.metrics)
@@ -208,11 +320,17 @@ class PaperReproOrchestrator:
             f"[VERDICT] {assessment.one_line_summary} | 价值判定={assessment.value_decision.value} | "
             f"推荐入库={assessment.recommended_for_kb}"
         )
+        if task.kb_entry_id:
+            self.kb.suspend(task.kb_entry_id)
+            task.in_kb = False
         return self.store.save(task)
 
+    @exclusive
     def ingest_to_kb(self, task_id: str, categories: list[str] | None = None) -> tuple[PaperTask, dict]:
         """Explicit user action: add a single paper to the KB."""
         task = self.store.load(task_id)
+        if task.stage != TaskStage.COMPLETED or task.assessment_version != 2 or not task.assessment:
+            raise ValueError("请先完成本版评估再归档")
         entry = self.kb.ingest_task(task, override_categories=categories)
         task.in_kb = True
         task.kb_entry_id = entry.entry_id
@@ -223,12 +341,20 @@ class PaperReproOrchestrator:
 
     def batch_ingest_to_kb(self, task_ids: list[str]) -> list[dict]:
         """Explicit user action: batch add selected papers to the KB."""
+        task_ids = list(dict.fromkeys(task_ids))
+        for tid in task_ids:
+            task = self.store.load(tid)
+            if task.stage != TaskStage.COMPLETED or task.assessment_version != 2 or not task.assessment:
+                raise ValueError(f"{task.title} 尚未完成本版评估，未批量写入")
         results: list[dict] = []
         for tid in task_ids:
             _, entry = self.ingest_to_kb(tid)
             results.append(entry)
         return results
 
-    def seed_demo_tasks_if_empty(self) -> None:
-        """Optionally create a transparent sample task only when explicitly requested via API."""
-        pass
+    @exclusive
+    def delete_task(self, task_id):
+        task = self.store.load(task_id)
+        if task.kb_entry_id:
+            self.kb.remove_entry(task.kb_entry_id)
+        return self.store.delete(task_id)
