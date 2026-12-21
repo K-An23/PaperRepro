@@ -44,6 +44,7 @@ class SSHRunner:
         remote_cmd: str,
         timeout_sec: int = 600,
         on_line: Callable[[str], None] | None = None,
+        input_text: str | None = None,
     ) -> CommandResult:
         if not self.cfg.host:
             return CommandResult(1, "", "SSH host is empty.", remote_cmd)
@@ -61,6 +62,7 @@ class SSHRunner:
         if on_line is None:
             proc = subprocess.run(
                 cmd,
+                input=input_text,
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -88,29 +90,34 @@ class SSHRunner:
 
     def upload_file(self, local_path: Path, remote_path: str, timeout_sec: int = 120) -> CommandResult:
         if not self.cfg.host:
-            return CommandResult(1, "", "SSH host is empty.", f"scp {local_path}")
-        args = [
-            "scp",
-            "-o", "StrictHostKeyChecking=accept-new",
-            "-o", "ConnectTimeout=15",
-            "-o", "BatchMode=yes",
-            "-P", str(self.cfg.port),
-        ]
-        if self.cfg.key_path:
-            args.extend(["-i", self.cfg.key_path])
-        args.extend([str(local_path), f"{self.cfg.user}@{self.cfg.host}:{remote_path}"])
-        proc = subprocess.run(
-            args,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout_sec,
+            return CommandResult(1, "", "SSH host is empty.", f"upload {local_path}")
+        import base64
+
+        data_b64 = base64.b64encode(Path(local_path).read_bytes()).decode("ascii")
+        py = self.cfg.python_bin or "python"
+        script = (
+            "import base64, pathlib, sys\n"
+            f"p = pathlib.Path({remote_path!r})\n"
+            "p.parent.mkdir(parents=True, exist_ok=True)\n"
+            f"p.write_bytes(base64.b64decode({data_b64!r}))\n"
+            "print('UPLOADED', p)\n"
         )
-        return CommandResult(proc.returncode, proc.stdout, proc.stderr, " ".join(args))
+        res = self.run(f"{py} -", timeout_sec=timeout_sec, input_text=script)
+        if res.returncode != 0 and py == "python3":
+            res = self.run("python -", timeout_sec=timeout_sec, input_text=script)
+        return res
 
     def test_connection(self) -> tuple[bool, str]:
-        res = self.run("echo OK && hostname && nvidia-smi --query-gpu=name,memory.total --format=csv,noheader 2>/dev/null || echo NO_GPU", timeout_sec=20)
+        py = self.cfg.python_bin or "python"
+        script = (
+            "import platform, subprocess; "
+            "print('OK', platform.node(), platform.system()); "
+            "r = subprocess.run(['nvidia-smi','--query-gpu=name,memory.total,memory.free','--format=csv,noheader'], capture_output=True, text=True); "
+            "print(r.stdout.strip() if r.returncode==0 else 'NO_GPU')"
+        )
+        res = self.run(f"{py} -", timeout_sec=25, input_text=script)
+        if res.returncode != 0 and py == "python3":
+            res = self.run("python -", timeout_sec=25, input_text=script)
         if res.returncode == 0 and "OK" in res.stdout:
             return True, res.stdout.strip()
         return False, (res.stderr or res.stdout or "SSH connection failed").strip()

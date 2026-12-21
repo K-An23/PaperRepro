@@ -116,53 +116,59 @@ def probe_local_resources() -> ResourceProfile:
 
 def probe_ssh_resources(ssh_cfg: SSHConfig) -> ResourceProfile:
     runner = SSHRunner(ssh_cfg)
-    py_probe = (
-        "python3 -c \""
-        "import json, os, platform, shutil, sys; "
-        "info={'hostname': platform.node(), 'os': platform.platform(), 'cpus': os.cpu_count() or 1, "
-        "'python': sys.version.split()[0], 'disk_free_gb': round(shutil.disk_usage('.').free/1073741824, 2)}; "
-        "exec('try:\\n import torch; info[\\\"torch\\\"]=torch.__version__; info[\\\"cuda\\\"]=str(torch.version.cuda or \\\"\\\")\\nexcept Exception: pass'); "
-        "print('__JSON__' + json.dumps(info))\""
+    probe_script = (
+        "import json, os, platform, shutil, subprocess, sys\n"
+        "info = {\n"
+        "  'hostname': platform.node(),\n"
+        "  'os': f'{platform.system()} {platform.release()}',\n"
+        "  'cpus': os.cpu_count() or 1,\n"
+        "  'python': sys.version.split()[0],\n"
+        "  'disk_free_gb': round(shutil.disk_usage('.').free / 1073741824, 2),\n"
+        "  'ram_gb': 0.0,\n"
+        "  'torch': '',\n"
+        "  'cuda': '',\n"
+        "  'gpu_raw': '',\n"
+        "}\n"
+        "try:\n"
+        "  import torch\n"
+        "  info['torch'] = torch.__version__\n"
+        "  info['cuda'] = str(torch.version.cuda or '')\n"
+        "except Exception:\n"
+        "  pass\n"
+        "try:\n"
+        "  r = subprocess.run(['nvidia-smi', '--query-gpu=name,memory.total,memory.free,utilization.gpu', '--format=csv,noheader,nounits'], capture_output=True, text=True, timeout=10)\n"
+        "  if r.returncode == 0:\n"
+        "    info['gpu_raw'] = r.stdout.strip()\n"
+        "except Exception:\n"
+        "  pass\n"
+        "print('__JSON__' + json.dumps(info))\n"
     )
-    cmd = (
-        f"{py_probe}; "
-        "echo '__RAM__'; free -m 2>/dev/null | awk '/Mem:/ {print $2}'; "
-        "echo '__GPU__'; nvidia-smi --query-gpu=name,memory.total,memory.free,utilization.gpu --format=csv,noheader,nounits 2>/dev/null || true"
-    )
-    res = runner.run(cmd, timeout_sec=25)
+    py = ssh_cfg.python_bin or "python"
+    res = runner.run(f"{py} -", timeout_sec=35, input_text=probe_script)
+    if (res.returncode != 0 or "__JSON__" not in res.stdout) and py == "python3":
+        res = runner.run("python -", timeout_sec=35, input_text=probe_script)
     if res.returncode != 0 and "__JSON__" not in res.stdout:
         raise RuntimeError(f"SSH resource probe failed: {res.stderr or res.stdout}")
 
     info: dict = {}
-    ram_gb = 0.0
-    gpu_lines: list[str] = []
-    section = ""
     for line in res.stdout.splitlines():
         if line.startswith("__JSON__"):
             try:
                 info = json.loads(line[len("__JSON__"):])
             except json.JSONDecodeError:
                 pass
-        elif line.strip() == "__RAM__":
-            section = "ram"
-        elif line.strip() == "__GPU__":
-            section = "gpu"
-        elif section == "ram" and line.strip().isdigit():
-            ram_gb = round(int(line.strip()) / 1024.0, 2)
-        elif section == "gpu" and line.strip():
-            gpu_lines.append(line.strip())
 
     return ResourceProfile(
         target="ssh",
         hostname=info.get("hostname", ssh_cfg.host),
-        os_info=info.get("os", "Linux"),
+        os_info=info.get("os", "Unknown"),
         cpu_count=int(info.get("cpus", 1)),
-        ram_total_gb=ram_gb,
+        ram_total_gb=float(info.get("ram_gb", 0.0)),
         disk_free_gb=float(info.get("disk_free_gb", 0.0)),
         cuda_version=str(info.get("cuda", "")),
         python_version=str(info.get("python", "")),
         torch_version=str(info.get("torch", "")),
-        gpus=_parse_nvidia_smi("\n".join(gpu_lines)),
+        gpus=_parse_nvidia_smi(info.get("gpu_raw", "")),
         raw_output=res.stdout.strip(),
     )
 
