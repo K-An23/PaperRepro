@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from .campaign import CampaignRequest
 from .classifier import list_taxonomy
 from .orchestrator import PaperReproOrchestrator
 from .resource import probe_local_resources, probe_ssh_resources
@@ -66,7 +67,7 @@ class KBBatchIngestRequest(BaseModel):
 
 
 def create_app(workspace: Path | None = None) -> FastAPI:
-    app = FastAPI(title="PaperRepro API", version="0.2.0")
+    app = FastAPI(title="PaperRepro API", version="0.3.0")
 
     @app.middleware("http")
     async def same_origin(request, call_next):
@@ -164,6 +165,22 @@ def create_app(workspace: Path | None = None) -> FastAPI:
             ).model_dump(mode="json")
         except (FileNotFoundError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/tasks/{task_id}/preview")
+    def preview(task_id: str, req: CampaignRequest):
+        return req.prepare(orch.store.load(task_id))[1]
+
+    @app.post("/api/tasks/{task_id}/campaign/{run_id}/stop")
+    def stop(task_id: str, run_id: str):
+        orch.stop_campaign(task_id, run_id)
+        return {"stopping": True}
+
+    @app.post("/api/tasks/{task_id}/campaign")
+    def campaign(task_id: str, req: CampaignRequest):
+        try:
+            return orch.run_campaign(task_id, req)
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc))
 
     @app.post("/api/tasks/{task_id}/execute")
     def execute_command(task_id: str, req: ExecuteCommandRequest) -> dict:

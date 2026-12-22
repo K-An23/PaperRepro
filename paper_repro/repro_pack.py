@@ -23,6 +23,7 @@ def build_reproducibility_yaml(task: PaperTask) -> str:
         "seeds": task.artifact.seeds,
         "metrics": [m.model_dump(mode="json") for m in task.metrics],
         "commands": task.artifact.command_log,
+        "campaign": task.campaign,
         "from_command_output": task.evaluated_from_run,
         "hardware": {
             "target": task.resource_profile.target if task.resource_profile else task.execution_target,
@@ -88,6 +89,10 @@ def build_repro_steps_md(task: PaperTask) -> str:
     else:
         lines.append("- 尚未记录硬件探查快照。")
 
+    if task.campaign:
+        lines.extend(["", "清单重放请在包目录运行 python replay.py。脚本会校验源码指纹和逐种子结果。"])
+        for arm in task.campaign["history"]:
+            lines.append(f"- {arm['variant']} · {arm['status']} · {arm['reason']}")
     if task.adaptation and task.adaptation.needed:
         lines.extend([
             "",
@@ -141,6 +146,8 @@ def build_repro_steps_md(task: PaperTask) -> str:
 def materialize_repro_bundle(task: PaperTask, task_dir: Path) -> PaperTask:
     """Write reproducibility.yaml, Dockerfile, REPRO_STEPS.md and src/run_repro.sh to disk."""
     repro_dir = task_dir / "repro_bundle"
+    if task.campaign:
+        repro_dir = task_dir / "campaigns" / task.campaign["run_id"] / "repro_bundle"
     src_dir = repro_dir / "src"
     src_dir.mkdir(parents=True, exist_ok=True)
 
@@ -154,13 +161,21 @@ def materialize_repro_bundle(task: PaperTask, task_dir: Path) -> PaperTask:
     if not (repro_dir / "requirements.txt").exists():
         atomic_write_text(repro_dir / "requirements.txt", "torch>=2.4\ntransformers>=4.45\npeft>=0.13\npyyaml>=6.0\n")
     for source in (task_dir / "src").glob("experiment_*.py"):
-        shutil.copyfile(source, src_dir / source.name)
+        if not task.campaign or source.stem == "experiment_" + task.campaign["sha256"][:16]:
+            shutil.copyfile(source, src_dir / source.name)
     settings = task.adaptation.adapted_setting if task.adaptation else {}
     cmds = "\n".join(task.artifact.command_log) or "echo 'No recorded commands' >&2\nexit 1"
     atomic_write_text(src_dir / "run_repro.sh",
         "#!/usr/bin/env bash\nset -euo pipefail\nexport PAPER_REPRO_SETTINGS=" +
         shlex.quote(json.dumps(settings)) + "\n" + cmds + "\n")
-    atomic_write_text(repro_dir / "replay.py",
+    if task.campaign:
+        replay = Path(__file__).with_name("verify_replay.py").read_text(encoding="utf8")
+        atomic_write_text(repro_dir / "expected.json", json.dumps(dict(
+            sha256=task.campaign["sha256"], settings=settings, commands=task.artifact.command_log,
+            metrics=[m.model_dump(mode="json") for m in task.metrics]), ensure_ascii=False, indent=2))
+        atomic_write_text(repro_dir / "replay.py", replay)
+    else:
+        atomic_write_text(repro_dir / "replay.py",
         "import os, pathlib, subprocess\nos.chdir(pathlib.Path(__file__).resolve().parent)\n"
         f"os.environ['PAPER_REPRO_SETTINGS'] = {json.dumps(settings)!r}\n"
         f"commands = {task.artifact.command_log!r}\n"

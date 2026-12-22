@@ -5,10 +5,12 @@ from __future__ import annotations
 import hashlib
 import functools
 import threading
+import uuid
 from pathlib import Path
 from typing import Any
 
 from .analyzer import audit_ablations, compute_metric_stats, evaluate_paper_value, extract_pdf_excerpt
+from .campaign import CampaignRequest
 from .classifier import classify_paper
 from .kb import ReproductionKB
 from .repro_pack import materialize_repro_bundle
@@ -23,7 +25,7 @@ from .schemas import (
     utc_now_iso,
 )
 from .ssh_runner import SSHRunner, run_local
-from .state import TaskStore
+from .state import TaskStore, atomic_write_json
 
 
 def exclusive(fn):
@@ -170,8 +172,89 @@ class PaperReproOrchestrator:
             task.in_kb = False
             task.logs.append("[KB] 旧记录已保留，暂停导出。请在评估后重新确认。")
 
+    def stop_campaign(self, task_id, run_id):
+        task = self.store.load(task_id)
+        if not task.campaign or task.campaign["run_id"] != run_id or task.campaign["complete"]:
+            raise ValueError("清单已变更或结束")
+        folder = self.store.task_dir(task_id) / "campaigns" / run_id
+        (folder / "STOP").touch()
+
     @exclusive
-    def execute_command(self, task_id, command, stage=TaskStage.RUNNING_MAIN, timeout_sec=1800, script_path=""):
+    def run_campaign(self, task_id, request: CampaignRequest):
+        task = self.store.load(task_id)
+        plan, info = request.prepare(task)
+        if request.approval != info.pop("approval"):
+            raise ValueError("脚本、清单或任务状态有变，请重新预览")
+        if (
+            not task.resource_profile
+            or not task.adaptation
+            or not task.adaptation.approved
+            or task.stage in {TaskStage.CANCELLED, TaskStage.RESOURCE_CHECK, TaskStage.INTAKE}
+        ):
+            raise PermissionError("请先探查算力并批准所需的适配方案。")
+        run_id = uuid.uuid4().hex
+        directory = self.store.task_dir(task_id) / "campaigns" / run_id
+        directory.mkdir(parents=True)
+        atomic_write_json(directory / "previous.json", task.model_dump(mode="json"))
+        self._withdraw(task)
+        task.campaign = dict(info, run_id=run_id, history=[], complete=False)
+        task.metrics = []
+        task.metrics_from_commands = False
+        task.artifact.command_log = []
+        task.artifact.source_dir = ""
+        task.artifact.seeds = []
+        task.artifact.repro_steps_md = task.artifact.reproducibility_yaml = task.artifact.dockerfile = ""
+        task.stage = TaskStage.PLANNING
+        task.error = ""
+        self.store.save(task)
+        audit = None
+        for arm in plan.ordered():
+            if arm.kind == "diagnostic":
+                if audit is None:
+                    audit = audit_ablations(task.metrics)
+                    task.logs.append("[AUDIT] " + audit.diagnosis)
+                if not audit.main_strong or audit.ablation_consistent:
+                    reason = "主实验未达到论文水平" if not audit.main_strong else "原消融已支持组件收益"
+                    task.campaign["history"].append(dict(variant=arm.variant, status="skipped", reason=reason))
+                    self.store.save(task)
+                    continue
+            reason = audit.diagnosis + "。待检验假设 · " + arm.hypothesis if audit else "计划内实验"
+            task.campaign["history"].append(dict(variant=arm.variant, status="running", reason=reason))
+            self.store.save(task)
+            try:
+                task = self.execute_command(
+                    task_id,
+                    plan.command(arm),
+                    TaskStage("running_" + arm.kind),
+                    plan.timeout_sec,
+                    request.script_path,
+                    expected=(plan, arm, info["sha256"]),
+                )
+            except Exception as exc:
+                task = self.store.load(task_id)
+                task.error = str(exc)
+                if task.stage != TaskStage.RESOURCE_CHECK:
+                    task.stage = TaskStage.FAILED
+            entry = task.campaign["history"][-1]
+            if task.error:
+                entry.update(status="failed", error=task.error)
+                task.metrics_from_commands = False
+                return self.store.save(task)
+            entry.update(status="completed", mean=task.metrics[-1].repro_mean)
+            if (directory / "STOP").exists():
+                task.stage = TaskStage.CANCELLED
+                task.metrics_from_commands = False
+                task.logs.append("[STOP] 已按要求在当前实验结束后停止，未执行清单评估。")
+                return self.store.save(task)
+            self.store.save(task)
+        task.campaign["complete"] = True
+        self.store.save(task)
+        return self.record_metrics_and_evaluate(task_id)
+
+    @exclusive
+    def execute_command(
+        self, task_id, command, stage=TaskStage.RUNNING_MAIN, timeout_sec=1800, script_path="", *, expected=None
+    ):
         task = self.store.load(task_id)
         if (
             not task.resource_profile
@@ -211,6 +294,8 @@ class PaperReproOrchestrator:
             if file.suffix.lower() != ".py" or not file.is_file() or "{script}" not in command:
                 raise ValueError("请指定可读的 Python 文件，并在命令中使用 {script}")
             content = file.read_bytes()
+            if expected and hashlib.sha256(content).hexdigest() != expected[2]:
+                raise ValueError("实验脚本在运行期间发生变化，已中止")
             filename = "experiment_" + hashlib.sha256(content).hexdigest()[:16] + ".py"
             target = folder / "src" / filename
             target.parent.mkdir(exist_ok=True)
@@ -218,6 +303,8 @@ class PaperReproOrchestrator:
             command = command.replace("{script}", "src/" + filename)
         elif "{script}" in command:
             raise ValueError("缺少实验脚本")
+        if not expected and task.campaign:
+            raise ValueError("清单任务已固定实验来源。请另建任务执行单条命令")
         self._withdraw(task)
         task.stage = stage
         task.error = ""
@@ -253,6 +340,10 @@ class PaperReproOrchestrator:
                 raise RuntimeError(f"命令退出码 {res.returncode} {(res.stderr or res.stdout)[-400:]}")
             if malformed:
                 raise ValueError("指标行格式错误 " + malformed[0][:400])
+            if expected:
+                plan, arm, _ = expected
+                plan.verify(arm, metrics)
+                compute_metric_stats(metrics[0])
             task.artifact.command_log.append(command)
 
             def identity(m):
@@ -283,6 +374,8 @@ class PaperReproOrchestrator:
         task = self.store.load(task_id)
         if task.stage in {TaskStage.FAILED, TaskStage.CANCELLED, TaskStage.AWAITING_ADAPTATION_APPROVAL}:
             raise ValueError("请先解决任务错误或完成审批")
+        if task.campaign and (not task.campaign["complete"] or metrics is not None):
+            raise ValueError("需要完整执行清单，不能使用手工指标替代")
         records = task.metrics if metrics is None else metrics
         if not any(m.experiment_type == "main" for m in records) or any(not m.repro_values for m in records):
             raise ValueError("需要有效主实验，且每个指标必须提供实测值")

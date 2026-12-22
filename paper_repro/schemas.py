@@ -191,6 +191,7 @@ class PaperTask(BaseModel):
     suggested_categories: list[str] = Field(default_factory=list)
     in_kb: bool = False
     is_demo: bool = False
+    campaign: dict[str, Any] | None = None
     metrics_from_commands: bool = False
     evaluated_from_run: bool = False
     assessment_version: int = 0

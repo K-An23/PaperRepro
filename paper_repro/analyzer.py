@@ -99,7 +99,8 @@ def _compare(main, ablation):
 def audit_ablations(metrics: list[MetricRecord]) -> AblationAudit:
     mains = [m for m in metrics if m.experiment_type == "main"]
     ablations = [m for m in metrics if m.experiment_type == "ablation"]
-    diagnostics = [m.variant_name for m in metrics if m.experiment_type == "diagnostic"]
+    controls = [m for m in metrics if m.experiment_type == "diagnostic"]
+    diagnostics = [m.variant_name for m in controls]
     strong = bool(mains) and all(
         m.status in (ComparisonVerdict.MATCHED, ComparisonVerdict.SURPASSED) for m in mains
     )
@@ -118,6 +119,9 @@ def audit_ablations(metrics: list[MetricRecord]) -> AblationAudit:
             result = _compare(main, ab)
             label = f"{main.dataset} {main.metric_name} / {ab.variant_name}"
             if not result:
+                if strong and main.seeds and set(main.seeds) == set(ab.seeds) and len(main.seeds) >= 3:
+                    gap = statistics.fmean(main.repro_values) - statistics.fmean(ab.repro_values)
+                    suspicious |= (gap if main.higher_is_better else -gap) <= abs(main.repro_mean) * 0.008
                 notes.append(f"{label} 证据不足，检查重复次数、种子或方差")
                 continue
             delta = statistics.fmean(main.repro_values) - statistics.fmean(ab.repro_values)
@@ -134,7 +138,22 @@ def audit_ablations(metrics: list[MetricRecord]) -> AblationAudit:
         valid &= gain > 0 and adjusted < 0.05
     if suspicious:
         notes.append("主实验接近或超过参考值，但部分组件收益很小或反向，归因待核验")
+    findings = []
+    for control in controls:
+        reference = [m for m in mains if key(m) == key(control)]
+        result = _compare(reference[0], control) if len(reference) == 1 else None
+        label = f"{control.variant_name}（{control.notes}）" if control.notes else control.variant_name
+        if not result:
+            findings.append(label + " 缺少可比较的观测或差值方差，暂不能判断")
+            continue
+        p, method = result
+        adjusted = min(1.0, p * len(controls))
+        delta = statistics.fmean(reference[0].repro_values) - statistics.fmean(control.repro_values)
+        gain = delta if control.higher_is_better else -delta
+        outcome = "差异未达显著" if adjusted >= 0.05 else ("主实验占优" if gain > 0 else "对照占优")
+        findings.append(f"{label} 主实验收益 {gain:+.5g}，{method} 校正 p={adjusted:.4g}，{outcome}")
     return AblationAudit(
+        root_cause_finding="。".join(findings),
         main_strong=strong,
         ablation_consistent=valid and not suspicious,
         suspicious_discrepancy=suspicious,
@@ -173,6 +192,12 @@ def evaluate_paper_value(
     elif supported:
         decision = ValueDecision.VALUABLE if audit.main_strong else ValueDecision.CONDITIONAL
         review = "消融对比支持当前设置下的组件收益，仍需核对任务定义和适用范围。"
+    if audit.root_cause_finding:
+        review = (
+            ("原消融不足以支持核心归因。" if not supported else review)
+            + audit.root_cause_finding
+            + "。补充对照只反映当前设置中的差异。"
+        )
     return ValueAssessment(
         comparison_verdict=verdict,
         one_line_summary="，".join(lines) or "尚未获得主实验",

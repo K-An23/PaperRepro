@@ -23,7 +23,7 @@ async function api(path, options = {}) {
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(err.detail || res.statusText);
+    throw new Error(Array.isArray(err.detail) ? err.detail.map(x=>x.loc.slice(1).join(".")+" · "+x.msg).join(" / ") : err.detail || res.statusText);
   }
   return res.json();
 }
@@ -298,6 +298,18 @@ function renderDetail() {
       ${t.error ? '<p class="alert-box alert-danger">'+esc(t.error)+'</p>' : ''}
       <p class="muted">可选本机 .py 文件。使用 python {script} main 等命令自动上传并保存脚本。适配设置由脚本读取 PAPER_REPRO_SETTINGS。</p>
       <input id="exec-script" class="input" placeholder="可选 · 本机 Python 脚本路径" style="width:100%"/>
+      <details style="margin:14px 0" id="campaign-panel" ${t.campaign ? "open":""}>
+        <summary>自主实验 · 按清单运行主实验、消融与条件诊断</summary>
+        <p class="muted">填入上方脚本路径。可从脚本声明读取清单，也可在下方粘贴 JSON。仅当主实验达到参考水平且消融证据不足时，才追加清单中的诊断对照。</p>
+        <textarea class="input" id="experiment-plan" rows="5" style="width:100%;font-family:monospace" placeholder="留空读取脚本中的 # PAPER_REPRO_PLAN:"></textarea>
+        <div class="toolbar">
+          <button class="btn btn-sm btn-ghost" id="preview-plan">预览实验与预算</button>
+          <button class="btn btn-sm btn-primary" id="run-plan" disabled>批准清单并运行</button>
+          <button class="btn btn-sm btn-ghost" id="stop-plan" style="display:none">本项结束后停止</button>
+        </div>
+        <pre id="plan-review" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>
+        <div id="plan-progress" role="status"></div>
+      </details>
       <select id="exec-stage" class="input"><option value="running_main">主实验</option><option value="running_ablation">消融</option><option value="running_diagnostic">补充诊断</option></select>
       <button class="btn btn-sm btn-primary" id="btn-evaluate">汇总已有指标并评估</button>
       ${t.artifact?.source_dir ? '<p class="muted">重放包 · '+esc(t.artifact.source_dir)+'</p>' : ''}
@@ -388,7 +400,77 @@ function renderDetail() {
     } finally {evaluate.disabled=false;}
   };
   const script = document.getElementById("exec-script");
-  script.value = state.scripts?.[t.task_id] || "";
+  script.value = state.scripts?.[t.task_id] || t.campaign?.script_path || "";
+  const planInput = document.getElementById("experiment-plan");
+  const preview = document.getElementById("preview-plan");
+  const run = document.getElementById("run-plan");
+  const review = document.getElementById("plan-review");
+  const progress = document.getElementById("plan-progress");
+  const stop = document.getElementById("stop-plan");
+  const renderHistory = task => {
+    progress.replaceChildren();
+    const active=task.campaign?.history.some(step=>step.status==="running");
+    stop.style.display=active?"":"none";
+    stop.onclick=async()=>{
+      await api("/api/tasks/"+t.task_id+"/campaign/"+task.campaign.run_id+"/stop",{method:"POST"});
+      stop.disabled=true;
+      stop.textContent="已请求停止";
+    };
+    if(task.stage==="cancelled") progress.textContent="清单已停止，保留已有记录。重新运行前请探查算力。";
+    for (const step of task.campaign?.history || []) {
+      const row = document.createElement("p");
+      row.textContent = step.variant+" · "+({skipped:"跳过",running:"运行中",completed:"已完成",failed:"失败"}[step.status])+
+        (step.mean==null?"":" · 均值 "+step.mean)+" · "+(step.error || step.reason);
+      progress.append(row);
+    }
+  };
+  if(t.campaign) {
+    planInput.value=JSON.stringify(t.campaign.plan,null,2);
+    renderHistory(t);
+    execute.disabled=true;
+    evaluate.disabled ||= !t.campaign.complete;
+    execute.title="请另建任务执行清单外命令";
+  }
+  let approval="";
+  script.oninput = planInput.oninput = () => { approval=""; run.disabled=true; review.textContent=""; };
+  const payload=()=>({script_path:script.value.trim(),plan:planInput.value.trim()?JSON.parse(planInput.value):null});
+  const base="/api/tasks/"+t.task_id;
+  preview.onclick=async()=>{
+    run.disabled=true;
+    preview.disabled=script.readOnly=planInput.readOnly=true;
+    try {
+      const info=await api(base+"/preview",{method:"POST",body:JSON.stringify(payload())});
+      approval=info.approval;
+      planInput.value=JSON.stringify(info.plan,null,2);
+      const count=info.steps.length;
+      review.textContent=[
+        "最多 "+count+" 项 × "+info.plan.seeds.length+" 个种子 · 每项超时 "+info.plan.timeout_sec+" 秒",
+        "SHA-256 "+info.sha256,
+        ...info.steps.map(s=>(s.kind==="diagnostic"?"条件执行":"必跑")+" · "+s.command),
+        "运行将保存旧结果快照，并以本次结果重新评估。仅批准可信脚本。",
+        adapt?.approved?"":"请先探查资源并完成适配审批"
+      ].join("\n");
+      run.disabled=!adapt?.approved || !rp || t.stage==="cancelled";
+    } catch(e){review.textContent=e.message;}
+    finally{preview.disabled=script.readOnly=planInput.readOnly=false;}
+  };
+  run.onclick=async()=>{
+    run.disabled=preview.disabled=execute.disabled=evaluate.disabled=script.readOnly=planInput.readOnly=true;
+    run.textContent="执行中…";
+    const timer=setInterval(async()=>{
+      try { renderHistory(await api(base)); } catch { /* next poll will retry */ }
+    },2000);
+    try {
+      const result=await api(base+"/campaign",{method:"POST",body:JSON.stringify({...payload(),approval})});
+      toast(result.error || result.assessment?.one_line_summary || "清单已停止");
+      await refreshAll();
+    } catch(e) {
+      review.textContent=e.message;
+      preview.disabled=script.readOnly=planInput.readOnly=false;
+      execute.disabled=!!t.campaign;
+      evaluate.disabled=!t.metrics.length || !!(t.campaign && !t.campaign.complete);
+    } finally { clearInterval(timer); run.textContent="批准清单并运行"; }
+  };
   execute.onclick = async () => {
     const cmd = document.getElementById("exec-cmd-input").value.trim();
     if (!cmd) return toast("请输入要执行的命令");
@@ -462,6 +544,11 @@ async function refreshAll() {
 }
 
 async function init() {
+  const schema = await api("/openapi.json");
+  if (!schema.paths?.["/api/tasks/{task_id}/campaign"]) {
+    document.getElementById("detail-panel").textContent="当前服务版本较旧。请打开已更新的工作台或重启本地服务。";
+    return;
+  }
   loadSSHForm();
   state.taxonomy = await api("/api/taxonomy");
   const catSel = document.getElementById("kb-filter-cat");
