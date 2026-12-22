@@ -68,7 +68,7 @@ class KBBatchIngestRequest(BaseModel):
 
 
 def create_app(workspace: Path | None = None) -> FastAPI:
-    app = FastAPI(title="PaperRepro API", version="0.4.0")
+    app = FastAPI(title="PaperRepro API", version="0.4.1")
 
     @app.middleware("http")
     async def same_origin(request, call_next):

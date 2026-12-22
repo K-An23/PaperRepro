@@ -1,5 +1,12 @@
 # PaperRepro 0.4 · 论文复现实验工作台
 
+## Windows 双击启动
+
+在项目根目录双击 [PaperRepro.exe](PaperRepro.exe)。启动器会使用现有的 .venv，在后台静默启动服务，就绪后打开 http://127.0.0.1:8791 。再次双击会复用已运行的服务，关闭浏览器后后台仍可继续执行任务。启动失败时会弹出提示，日志保存在 D:/ZIAN_Cache/PaperRepro/launcher/backend.log（无 D 盘时使用项目下的 .launcher 目录）。
+
+EXE 需要与项目源码和已安装依赖的 .venv 一起使用。重新构建时在项目目录运行 PowerShell 脚本 windows/build.ps1。
+
+
 ## 从 PDF 到代码
 
 1. 新建任务时可直接选择 PDF，也可填写本机路径。选中的文件保存在本机工作区 uploads 文件夹。选择本机或 SSH 目标并探查算力。

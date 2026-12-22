@@ -115,13 +115,17 @@ def _guarded(command, directory, timeout, settings):
     os.environ["PYTHONUTF8"] = "1"
     os.environ["PATH"] = str(pathlib.Path(sys.executable).parent) + os.pathsep + os.environ["PATH"]
     child = subprocess.Popen(
-        command, shell=True, cwd=work, stdin=subprocess.DEVNULL, start_new_session=os.name != "nt"
+        command, shell=True, cwd=work, stdin=subprocess.DEVNULL,
+        start_new_session=os.name != "nt", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     try:
         sys.exit(child.wait(timeout=timeout))
     except subprocess.TimeoutExpired:
         if os.name == "nt":
-            subprocess.run(["taskkill", "/PID", str(child.pid), "/T", "/F"], capture_output=True)
+            subprocess.run(
+                ["taskkill", "/PID", str(child.pid), "/T", "/F"], capture_output=True,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
         else:
             os.killpg(child.pid, signal.SIGKILL)
         child.wait(timeout=5)
@@ -145,6 +149,7 @@ def _invoke(args, script, timeout, on_line):
         stderr=subprocess.STDOUT,
         encoding="utf8",
         errors="replace",
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     ) as proc:
         timer = threading.Timer(timeout, proc.kill)
         timer.start()

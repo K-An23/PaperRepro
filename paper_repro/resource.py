@@ -57,6 +57,7 @@ def probe_local_resources() -> ResourceProfile:
             capture_output=True,
             text=True,
             timeout=10,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         if smi.returncode == 0:
             gpus = _parse_nvidia_smi(smi.stdout)
