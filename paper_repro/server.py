@@ -5,13 +5,14 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .campaign import CampaignRequest
+from .pdf_agent import GenerateRequest
 from .classifier import list_taxonomy
 from .orchestrator import PaperReproOrchestrator
 from .resource import probe_local_resources, probe_ssh_resources
@@ -67,7 +68,7 @@ class KBBatchIngestRequest(BaseModel):
 
 
 def create_app(workspace: Path | None = None) -> FastAPI:
-    app = FastAPI(title="PaperRepro API", version="0.3.0")
+    app = FastAPI(title="PaperRepro API", version="0.4.0")
 
     @app.middleware("http")
     async def same_origin(request, call_next):
@@ -119,6 +120,28 @@ def create_app(workspace: Path | None = None) -> FastAPI:
     def list_tasks() -> list[dict]:
         return [t.model_dump(mode="json") for t in orch.store.list_tasks()]
 
+    @app.post("/api/uploads/pdf")
+    async def upload_pdf(request: Request):
+        import hashlib
+        from io import BytesIO
+        from pypdf import PdfReader
+
+        data = bytearray()
+        async for part in request.stream():
+            if len(data)+len(part)>32*1024*1024:
+                raise HTTPException(413, "文件超过 32 MB，请直接填写本机路径")
+            data.extend(part)
+        if not data.startswith(b"%PDF-"):
+            raise HTTPException(400, "仅支持 PDF")
+        try:
+            pages = len(PdfReader(BytesIO(data)).pages)
+        except Exception:
+            raise HTTPException(400, "PDF 损坏或需要密码")
+        path = orch.store.workspace / "uploads" / (hashlib.sha256(data).hexdigest()+".pdf")
+        if not path.exists():
+            path.write_bytes(data)
+        return {"pdf_path":str(path.resolve()),"pages":pages}
+
     @app.post("/api/tasks")
     def create_task(req: CreateTaskRequest) -> dict:
         task = orch.create_task(
@@ -165,6 +188,17 @@ def create_app(workspace: Path | None = None) -> FastAPI:
             ).model_dump(mode="json")
         except (FileNotFoundError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/tasks/{task_id}/generate")
+    def generate(task_id: str, req: GenerateRequest):
+        return orch.generate_experiment(task_id, req)
+
+    @app.get("/api/tasks/{task_id}/source")
+    def source(task_id: str):
+        draft = orch.store.load(task_id).draft
+        if not draft:
+            raise ValueError("尚未生成实验")
+        return {"source": Path(draft["script_path"]).read_text(encoding="utf8")}
 
     @app.post("/api/tasks/{task_id}/preview")
     def preview(task_id: str, req: CampaignRequest):

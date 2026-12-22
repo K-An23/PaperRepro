@@ -296,6 +296,14 @@ function renderDetail() {
       <h3>执行实验与评估</h3>
       <p class="muted">当前阶段 · ${esc(t.stage)} · 运行目录 ${esc(t.ssh_config?.remote_workdir || "本地任务目录")}</p>
       ${t.error ? '<p class="alert-box alert-danger">'+esc(t.error)+'</p>' : ''}
+      ${t.pdf_path ? '<div style="border:1px solid #85a6b955;padding:14px;border-radius:12px;margin:12px 0">'+
+        '<h3>从论文生成代码 · DeepSeek</h3>'+
+        '<p class="muted">点击生成会将所选 PDF 页的提取文字及实验目标发送至 DeepSeek，最多调用两次，按账户计费。代码需核对后批准运行。</p>'+
+        '<input class="input" id="pdf-focus" placeholder="实验目标 · 如第 4.1 节的主实验与消融，留空由模型选择" style="width:100%">'+
+        '<div class="toolbar"><input class="input" id="pdf-pages" placeholder="页码如 1,5,6 · 默认全文">'+
+        '<button class="btn btn-sm btn-primary" id="generate-pdf">生成实验代码</button></div>'+
+        '<div id="draft-note" style="white-space:pre-wrap;overflow-wrap:anywhere" role="status"></div>'+
+        '<details id="draft-detail" hidden><summary>查看生成的源代码与假设</summary><pre id="draft-text" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:380px;overflow:auto"></pre></details></div>' : ""}
       <p class="muted">可选本机 .py 文件。使用 python {script} main 等命令自动上传并保存脚本。适配设置由脚本读取 PAPER_REPRO_SETTINGS。</p>
       <input id="exec-script" class="input" placeholder="可选 · 本机 Python 脚本路径" style="width:100%"/>
       <details style="margin:14px 0" id="campaign-panel" ${t.campaign ? "open":""}>
@@ -416,6 +424,11 @@ function renderDetail() {
       stop.disabled=true;
       stop.textContent="已请求停止";
     };
+    const last=task.logs?.findLast(line=>line.startsWith("CURVE "));
+    if(active && last) {
+      const [_,seed,step,value]=last.split(" ");
+      progress.textContent="最近观测 · 种子 "+seed+" · 第 "+step+" 步 · 准确率 "+value+"%";
+    }
     if(task.stage==="cancelled") progress.textContent="清单已停止，保留已有记录。重新运行前请探查算力。";
     for (const step of task.campaign?.history || []) {
       const row = document.createElement("p");
@@ -435,7 +448,48 @@ function renderDetail() {
   script.oninput = planInput.oninput = () => { approval=""; run.disabled=true; review.textContent=""; };
   const payload=()=>({script_path:script.value.trim(),plan:planInput.value.trim()?JSON.parse(planInput.value):null});
   const base="/api/tasks/"+t.task_id;
-  preview.onclick=async()=>{
+  if(t.pdf_path){
+    const btn=document.getElementById("generate-pdf");
+    const focus=document.getElementById("pdf-focus");
+    const pages=document.getElementById("pdf-pages");
+    const note=document.getElementById("draft-note");
+    const details=document.getElementById("draft-detail");
+    const content=document.getElementById("draft-text");
+    const showDraft=d=>{
+      script.value=d.script_path;
+      planInput.value=JSON.stringify(d.plan,null,2);
+      approval="";
+      run.disabled=true;
+      document.getElementById("campaign-panel").open=true;
+      note.textContent=d.calls.at(-1).model+" · 证据页 "+d.evidence_pages.join(", ")+" · "+d.settings.profile+"\n"+d.summary+
+        (d.settings.profile==="mnist"?"\n批准后工作台将自动下载、校验并按需同步 MNIST。":"\n请先将相关数据放在执行目录的 data 子目录，核对依赖。")+
+        "\n生成代码以当前用户权限执行，静态检查不能替代人工审查。";
+      details.hidden=false;
+      content.textContent=d.assumptions.join("\n")+"\n\n"+(d.source||"展开以读取源码");
+      details.ontoggle=async()=>{
+        if(details.open && !d.source){
+          d.source=(await api(base+"/source")).source;
+          content.textContent=d.assumptions.join("\n")+"\n\n"+d.source;
+        }
+      };
+    };
+    if(t.draft){focus.value=t.draft.focus;pages.value=t.draft.pages.join(",");showDraft(t.draft);}
+    btn.onclick=async()=>{
+      btn.disabled=run.disabled=preview.disabled=true;
+      note.textContent="DeepSeek 正在分析论文与生成实现…";
+      try{
+        const result=await api(base+"/generate",{method:"POST",body:JSON.stringify({
+          focus:focus.value.trim(),pages:pages.value.trim()?pages.value.trim().split(/[,，\s]+/).map(Number):[]
+        })});
+        t.draft=result;
+        showDraft(result);
+        review.textContent="";
+        await previewPlan();
+      }catch(err){note.textContent=err.message;}
+      finally{btn.disabled=preview.disabled=false;}
+    };
+  }
+  async function previewPlan(){
     run.disabled=true;
     preview.disabled=script.readOnly=planInput.readOnly=true;
     try {
@@ -454,6 +508,7 @@ function renderDetail() {
     } catch(e){review.textContent=e.message;}
     finally{preview.disabled=script.readOnly=planInput.readOnly=false;}
   };
+  preview.onclick=previewPlan;
   run.onclick=async()=>{
     run.disabled=preview.disabled=execute.disabled=evaluate.disabled=script.readOnly=planInput.readOnly=true;
     run.textContent="执行中…";
@@ -545,7 +600,7 @@ async function refreshAll() {
 
 async function init() {
   const schema = await api("/openapi.json");
-  if (!schema.paths?.["/api/tasks/{task_id}/campaign"]) {
+  if (!schema.paths?.["/api/tasks/{task_id}/generate"]) {
     document.getElementById("detail-panel").textContent="当前服务版本较旧。请打开已更新的工作台或重启本地服务。";
     return;
   }
@@ -592,6 +647,22 @@ async function init() {
   };
 
   const modal = document.getElementById("modal-new-task");
+  const pick = document.getElementById("nt-file");
+  pick.onchange=async()=>{
+    const file=pick.files[0];
+    if(!file)return;
+    const submit=document.getElementById("btn-submit-task");
+    const path=document.getElementById("nt-pdf");
+    path.value="";
+    submit.disabled=pick.disabled=true;
+    try{
+      const result=await api("/api/uploads/pdf",{method:"POST",body:file,headers:{"Content-Type":"application/pdf"}});
+      path.value=result.pdf_path;
+      document.getElementById("nt-title").value=file.name.replace(/\.pdf$/i,"");
+      toast("读入 "+result.pages+" 页，创建任务后可生成代码");
+    }catch(err){toast(err.message);}
+    finally{pick.value="";submit.disabled=pick.disabled=false;}
+  };
   document.getElementById("btn-new-task").onclick = () => modal.classList.add("open");
   document.getElementById("btn-close-modal").onclick = () => modal.classList.remove("open");
   document.getElementById("btn-cancel-modal").onclick = () => modal.classList.remove("open");

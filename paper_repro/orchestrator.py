@@ -172,6 +172,19 @@ class PaperReproOrchestrator:
             task.in_kb = False
             task.logs.append("[KB] 旧记录已保留，暂停导出。请在评估后重新确认。")
 
+    @exclusive
+    def generate_experiment(self, task_id, request):
+        from .pdf_agent import generate
+
+        task = self.store.load(task_id)
+        if not task.pdf_path:
+            raise ValueError("请先提供本地论文 PDF")
+        draft = generate(task.pdf_path, request, self.store.task_dir(task_id))
+        task.draft = draft
+        task.logs.append(f"[PDF] {draft['calls'][-1]['model']} 已生成待核对的实验代码，未执行。")
+        self.store.save(task)
+        return dict(draft, source=Path(draft["script_path"]).read_text(encoding="utf8"))
+
     def stop_campaign(self, task_id, run_id):
         task = self.store.load(task_id)
         if not task.campaign or task.campaign["run_id"] != run_id or task.campaign["complete"]:
@@ -192,6 +205,18 @@ class PaperReproOrchestrator:
             or task.stage in {TaskStage.CANCELLED, TaskStage.RESOURCE_CHECK, TaskStage.INTAKE}
         ):
             raise PermissionError("请先探查算力并批准所需的适配方案。")
+        draft = task.draft
+        if draft and info["script_path"] == draft["script_path"]:
+            if info["sha256"] != draft["sha256"] or info["plan"] != draft["plan"]:
+                raise ValueError("生成的代码或清单已变动，请重新生成或另存为手工实验")
+            if hashlib.sha256(Path(task.pdf_path).read_bytes()).hexdigest() != draft["pdf_sha256"]:
+                raise ValueError("PDF 已变动，请重新生成代码")
+            info["generation"] = draft
+            if draft["settings"]["profile"] == "mnist":
+                from .pdf_agent import prepare_mnist
+                ssh = task.ssh_config if task.execution_target == "ssh" else None
+                prepare_mnist(self.store.task_dir(task_id), self.store.workspace/"datasets",
+                              SSHRunner(ssh) if ssh else None, ssh.remote_workdir if ssh else "")
         run_id = uuid.uuid4().hex
         directory = self.store.task_dir(task_id) / "campaigns" / run_id
         directory.mkdir(parents=True)
@@ -200,6 +225,9 @@ class PaperReproOrchestrator:
         task.campaign = dict(info, run_id=run_id, history=[], complete=False)
         task.metrics = []
         task.metrics_from_commands = False
+        if "generation" in info:
+            task.artifact.source_basis = "paper_from_scratch"
+            task.artifact.code_vs_paper_diffs = draft["assumptions"]
         task.artifact.command_log = []
         task.artifact.source_dir = ""
         task.artifact.seeds = []
@@ -323,7 +351,7 @@ class PaperReproOrchestrator:
                     metrics.append(compute_metric_stats(metric))
                 except ValueError as exc:
                     malformed.append(str(exc))
-            if len(task.logs) % 20 == 0:
+            if line.startswith("CURVE ") or len(task.logs) % 20 == 0:
                 self.store.save(task)
 
         try:
@@ -398,6 +426,9 @@ class PaperReproOrchestrator:
         if task.is_demo or task.title.startswith("[示例]") or not task.evaluated_from_run:
             assessment.recommended_for_kb = False
             assessment.caveats.append("示例或手工录入，未验证执行来源")
+        if task.campaign and task.campaign.get("generation"):
+            assessment.recommended_for_kb = False
+            assessment.caveats.append("DeepSeek 根据论文生成实现，参考数值与代码语义需独立核验，不自动作为已验证经验导出")
         task.assessment = assessment
 
         metrics_text = " ".join(f"{m.variant_name} {m.metric_name}" for m in task.metrics)

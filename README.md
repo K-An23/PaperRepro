@@ -1,6 +1,26 @@
-# PaperRepro 0.3 · 论文复现实验工作台
+# PaperRepro 0.4 · 论文复现实验工作台
 
-输入标题、可选 PDF 和资源需求，探查运行主机后执行经你确认的实验命令。PDF 用于摘录，仓库地址只记录来源。当前版本仍需提供实验脚本和评测设置，尚不能根据论文独立实现方法。
+## 从 PDF 到代码
+
+1. 新建任务时可直接选择 PDF，也可填写本机路径。选中的文件保存在本机工作区 uploads 文件夹。选择本机或 SSH 目标并探查算力。
+2. 在「从论文生成代码」填写实验目标和 PDF 物理页码，例如第 4.1 节的主实验与消融，页码填 3,4,5,6。留空时自动选择实验，默认发送全文。单次限 60 页和 12 万字符，扫描件需先 OCR。
+3. 点击「生成实验代码」后，工作台会向 DeepSeek 发送指定页的文字和目标。通过官方 API 计费，校验未通过时最多再请求一次。请仅处理有权交给该服务的论文。DeepSeek 输出代码、实验清单、证据页和假设。仓库链接目前只记录出处，未自动下载或执行官方仓库。
+4. 核对原文和生成代码，确认算力与预览清单后批准运行。代码静态检查会拦截部分危险调用，执行进程仍有操作系统账户权限，建议使用隔离的实验环境。生成、预览和正式执行分开，修改 PDF 或生成文件后需重新核对。
+5. 查看逐种子指标、消融判断与重放包。缺少精确论文值时只报告实测结果，不依据图形猜测数值。页码和数字存在性检查不能证明数据集、单位与实验行对应正确。AI 生成的结果可手动归档，但不直接作为已核验经验导出。
+
+MNIST 分类模式由模型生成网络、优化器和损失，工作台负责校验数据、固定种子、训练和评估，执行端需要 PyTorch 和 NumPy。首次批准时从公开 MNIST 镜像获取 4 个压缩文件，核对指纹后按需同步至 SSH，重放包包含数据。可提前把标准压缩文件放入工作区 datasets/mnist。二值输入按 0.5 阈值处理。内置过程使用打乱后的整批数据，不足一批的尾部跳过。
+
+通用模式生成 run_experiment(variant, seed, data_dir, device) 函数。运行端需准备依赖与 data 目录下的数据。每次复现聚焦一组实验，其他数据集、需额外权重或分布式训练的论文依赖实际资源及实现核验。自动生成不保证任意论文都能运行。
+
+## DeepSeek 配置
+
+两套工作台均优先从本机进程的 DEEPSEEK_API_KEY 读取密钥。Windows 还支持当前用户 DPAPI 凭据。默认使用 deepseek-flash，可通过 ZIAN_DEEPSEEK_MODEL 指定其他可用模型。更新凭据时在本机 PowerShell 中运行以下命令，密钥输入不会回显。
+
+~~~powershell
+$dir = Join-Path $env:LOCALAPPDATA 'ZIAN_AI'
+New-Item -ItemType Directory -Force -Path $dir | Out-Null
+Read-Host 'DeepSeek API key' -AsSecureString | ConvertFrom-SecureString | Set-Content -Encoding ascii -LiteralPath (Join-Path $dir 'deepseek.dpapi')
+~~~
 
 ## 按清单执行并诊断
 

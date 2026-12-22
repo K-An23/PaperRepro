@@ -111,6 +111,7 @@ def _guarded(command, directory, timeout, settings):
     work = pathlib.Path(directory).expanduser()
     work.mkdir(parents=True, exist_ok=True)
     os.environ["PAPER_REPRO_SETTINGS"] = json.dumps(settings)
+    os.environ.pop("DEEPSEEK_API_KEY", None)
     os.environ["PYTHONUTF8"] = "1"
     os.environ["PATH"] = str(pathlib.Path(sys.executable).parent) + os.pathsep + os.environ["PATH"]
     child = subprocess.Popen(

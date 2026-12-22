@@ -169,6 +169,11 @@ def materialize_repro_bundle(task: PaperTask, task_dir: Path) -> PaperTask:
         "#!/usr/bin/env bash\nset -euo pipefail\nexport PAPER_REPRO_SETTINGS=" +
         shlex.quote(json.dumps(settings)) + "\n" + cmds + "\n")
     if task.campaign:
+        generation = task.campaign.get("generation")
+        if generation:
+            atomic_write_text(repro_dir / "provenance.json", json.dumps(generation, ensure_ascii=False, indent=2))
+            if generation["settings"]["profile"] == "mnist":
+                shutil.copytree(task_dir / "data/mnist", repro_dir / "data/mnist", dirs_exist_ok=True)
         replay = Path(__file__).with_name("verify_replay.py").read_text(encoding="utf8")
         atomic_write_text(repro_dir / "expected.json", json.dumps(dict(
             sha256=task.campaign["sha256"], settings=settings, commands=task.artifact.command_log,

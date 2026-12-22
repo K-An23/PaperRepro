@@ -25,6 +25,7 @@ class Plan(BaseModel):
     dataset: str = Field(min_length=1, max_length=200)
     metric: str = Field(min_length=1, max_length=100)
     higher_is_better: bool = True
+    allow_missing_references: bool = False
     seeds: list[int] = Field(min_length=3, max_length=100)
     arms: list[Arm] = Field(min_length=2, max_length=24)
     timeout_sec: int = Field(default=1800, ge=1, le=86400)
@@ -41,7 +42,7 @@ class Plan(BaseModel):
         for a in self.arms:
             if a.kind == "diagnostic" and not a.hypothesis.strip():
                 raise ValueError("请注明补充实验要检验的假设")
-            if a.kind != "diagnostic" and a.paper_value is None:
+            if a.kind != "diagnostic" and a.paper_value is None and not self.allow_missing_references:
                 raise ValueError("请填写主实验与消融的论文参考值")
         return self
 

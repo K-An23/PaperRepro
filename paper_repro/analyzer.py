@@ -181,7 +181,9 @@ def evaluate_paper_value(
         ComparisonVerdict.BELOW: "不如",
         ComparisonVerdict.INCONCLUSIVE: "缺参考值",
     }
-    lines = [f"{m.dataset} {m.metric_name} {text[m.status]}（{m.repro_mean} / {m.paper_value}）" for m in mains]
+    lines = [f"{m.dataset} {m.metric_name} {text[m.status]}（{m.repro_mean} / {m.paper_value}）"
+             if m.paper_value is not None else f"{m.dataset} {m.metric_name} 实测 {m.repro_mean}，缺少精确论文值，无法判定差距"
+             for m in mains]
     audit = ablation_audit
     supported = audit.ablation_consistent and all(m.paper_value is not None for m in mains)
     decision = ValueDecision.CONDITIONAL
@@ -192,6 +194,8 @@ def evaluate_paper_value(
     elif supported:
         decision = ValueDecision.VALUABLE if audit.main_strong else ValueDecision.CONDITIONAL
         review = "消融对比支持当前设置下的组件收益，仍需核对任务定义和适用范围。"
+    elif audit.ablation_consistent:
+        review = "当前设置下的消融对比支持组件收益，缺少论文精确参考值，尚不能判断是否达到原文水平。"
     if audit.root_cause_finding:
         review = (
             ("原消融不足以支持核心归因。" if not supported else review)
