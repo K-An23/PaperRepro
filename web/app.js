@@ -100,22 +100,24 @@ function renderMetricsSVG(metrics) {
     const y = 26 + i * rowH;
     const pw = m.paper_value != null ? Math.max(4, (m.paper_value / maxVal) * barMaxW) : 0;
     const rw = Math.max(4, (m.repro_mean / maxVal) * barMaxW);
-    const rColor = m.status === "surpassed" ? "#10b981" : m.status === "below" ? "#ef4444" : "#0ea5e9";
+    const rColor = m.status === "surpassed" ? "#1e9e54" : m.status === "below" ? "#d93829" : "#0071e3";
     const label = `${m.experiment_type === "main" ? "[主]" : "[消]"} ${m.variant_name}`.slice(0, 26);
 
     bars += `
-      <text x="8" y="${y + 13}" font-size="11.5" fill="#1e293b" font-weight="600">${esc(label)}</text>
-      <text x="8" y="${y + 29}" font-size="10.5" fill="#64748b">${esc(m.metric_name)}</text>
-      <rect x="200" y="${y + 2}" width="${pw}" height="12" rx="4" fill="#cbd5e1" />
-      <text x="${206 + pw}" y="${y + 12}" font-size="10.5" fill="#475569">论文 ${m.paper_value ?? "-"}</text>
-      <rect x="200" y="${y + 18}" width="${rw}" height="13" rx="4" fill="${rColor}" />
-      <text x="${206 + rw}" y="${y + 29}" font-size="10.5" fill="#0f172a" font-weight="600">复现 ${m.repro_mean} ${m.delta_pct != null ? `(${m.delta_pct > 0 ? "+" : ""}${m.delta_pct}%)` : ""}</text>
+      <text x="8" y="${y + 13}" font-size="12" fill="#1d1d1f" font-weight="600">${esc(label)}</text>
+      <text x="8" y="${y + 29}" font-size="11" fill="#6e6e73">${esc(m.metric_name)}</text>
+      <rect x="200" y="${y + 2}" width="${barMaxW}" height="12" rx="6" fill="rgba(118,118,128,0.08)" />
+      <rect x="200" y="${y + 2}" width="${pw}" height="12" rx="6" fill="#c7ced8" />
+      <text x="${208 + pw}" y="${y + 12}" font-size="11" fill="#515156">论文 ${m.paper_value ?? "-"}</text>
+      <rect x="200" y="${y + 18}" width="${barMaxW}" height="13" rx="6.5" fill="rgba(118,118,128,0.08)" />
+      <rect x="200" y="${y + 18}" width="${rw}" height="13" rx="6.5" fill="${rColor}" />
+      <text x="${208 + rw}" y="${y + 29}" font-size="11" fill="#1d1d1f" font-weight="600">复现 ${m.repro_mean} ${m.delta_pct != null ? `(${m.delta_pct > 0 ? "+" : ""}${m.delta_pct}%)` : ""}</text>
     `;
   });
 
   return `
-    <svg width="100%" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">
-      <text x="200" y="14" font-size="11" fill="#64748b">■ 灰色：论文报告值　■ 彩色：Agent 复现均值</text>
+    <svg width="100%" viewBox="0 0 ${width} ${height}" style="font-family:var(--font-sans);" xmlns="http://www.w3.org/2000/svg">
+      <text x="200" y="14" font-size="11.5" fill="#6e6e73">● 浅灰：论文报告值　● 彩色：Agent 复现均值</text>
       ${bars}
     </svg>
   `;
@@ -296,14 +298,14 @@ function renderDetail() {
       <h3>执行实验与评估</h3>
       <p class="muted">当前阶段 · ${esc(t.stage)} · 运行目录 ${esc(t.ssh_config?.remote_workdir || "本地任务目录")}</p>
       ${t.error ? '<p class="alert-box alert-danger">'+esc(t.error)+'</p>' : ''}
-      ${t.pdf_path ? '<div style="border:1px solid #85a6b955;padding:14px;border-radius:12px;margin:12px 0">'+
+      ${t.pdf_path ? '<div class="sub-surface">'+
         '<h3>从论文生成代码 · DeepSeek</h3>'+
         '<p class="muted">点击生成会将所选 PDF 页的提取文字及实验目标发送至 DeepSeek，最多调用两次，按账户计费。代码需核对后批准运行。</p>'+
         '<input class="input" id="pdf-focus" placeholder="实验目标 · 如第 4.1 节的主实验与消融，留空由模型选择" style="width:100%">'+
         '<div class="toolbar"><input class="input" id="pdf-pages" placeholder="页码如 1,5,6 · 默认全文">'+
         '<button class="btn btn-sm btn-primary" id="generate-pdf">生成实验代码</button></div>'+
-        '<div id="draft-note" style="white-space:pre-wrap;overflow-wrap:anywhere" role="status"></div>'+
-        '<details id="draft-detail" hidden><summary>查看生成的源代码与假设</summary><pre id="draft-text" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:380px;overflow:auto"></pre></details></div>' : ""}
+        '<div id="draft-note" class="muted" style="white-space:pre-wrap;overflow-wrap:anywhere" role="status"></div>'+
+        '<details id="draft-detail" hidden><summary>查看生成的源代码与假设</summary><pre id="draft-text" class="code-box" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:380px;overflow:auto"></pre></details></div>' : ""}
       <p class="muted">可选本机 .py 文件。使用 python {script} main 等命令自动上传并保存脚本。适配设置由脚本读取 PAPER_REPRO_SETTINGS。</p>
       <input id="exec-script" class="input" placeholder="可选 · 本机 Python 脚本路径" style="width:100%"/>
       <details style="margin:14px 0" id="campaign-panel" ${t.campaign ? "open":""}>
