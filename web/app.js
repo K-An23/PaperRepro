@@ -783,6 +783,7 @@ async function init() {
         title,
         arxiv_id: document.getElementById("nt-arxiv").value.trim(),
         repo_url: document.getElementById("nt-repo").value.trim(),
+        source_basis: document.getElementById("nt-source-basis").value,
         pdf_path: document.getElementById("nt-pdf").value.trim(),
         task_overview: document.getElementById("nt-overview").value.trim(),
         claimed_insight: document.getElementById("nt-insight").value.trim(),

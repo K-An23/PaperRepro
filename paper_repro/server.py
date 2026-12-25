@@ -20,6 +20,7 @@ from .schemas import (
     BugFixRecord,
     MetricRecord,
     PaperResourceRequirement,
+    SourceBasis,
     SSHConfig,
     TaskStage,
 )
@@ -33,6 +34,7 @@ class CreateTaskRequest(BaseModel):
     arxiv_id: str = ""
     pdf_path: str = ""
     repo_url: str = ""
+    source_basis: SourceBasis | None = None
     task_overview: str = ""
     claimed_insight: str = ""
     execution_target: str = "local"
@@ -149,6 +151,7 @@ def create_app(workspace: Path | None = None) -> FastAPI:
             arxiv_id=req.arxiv_id,
             pdf_path=req.pdf_path,
             repo_url=req.repo_url,
+            source_basis=req.source_basis,
             task_overview=req.task_overview,
             claimed_insight=req.claimed_insight,
             execution_target=req.execution_target,

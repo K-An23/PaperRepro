@@ -22,6 +22,7 @@ from .schemas import (
     PaperResourceRequirement,
     PaperTask,
     SSHConfig,
+    SourceBasis,
     TaskStage,
     utc_now_iso,
 )
@@ -61,6 +62,7 @@ class PaperReproOrchestrator:
         ssh_config: SSHConfig | None = None,
         requirement: PaperResourceRequirement | None = None,
         initial_metrics: list[MetricRecord] | None = None,
+        source_basis: SourceBasis | None = None,
     ) -> PaperTask:
         if not title.strip():
             raise ValueError("请填写论文标题")
@@ -89,7 +91,7 @@ class PaperReproOrchestrator:
             metrics=initial_metrics or [],
             suggested_categories=cats,
         )
-        task.artifact.source_basis = "official_code" if repo_url else "paper_from_scratch"
+        task.artifact.source_basis = source_basis or ("official_code" if repo_url else "paper_from_scratch")
         task.is_demo = title.startswith("[示例]")
         task.logs.append(f"[INTAKE] 创建复现任务《{title}》，依据模式：{task.artifact.source_basis}")
         return self.store.save(task)
@@ -451,6 +453,7 @@ class PaperReproOrchestrator:
         task.metrics = [compute_metric_stats(m) for m in records]
         if metrics is not None:
             task.metrics_from_commands = False
+            task.codex_review = None
         task.evaluated_from_run = bool(task.metrics_from_commands and task.adaptation and task.adaptation.approved)
         task.assessment_version = 2
         task.artifact.seeds = sorted({seed for m in records for seed in m.seeds})

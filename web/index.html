@@ -180,7 +180,14 @@
         <div class="form-grid">
           <label class="full">论文标题 * <input id="nt-title" class="input" placeholder="如 DoRA: Weight-Decomposed Low-Rank Adaptation" /></label>
           <label>arXiv ID (可选) <input id="nt-arxiv" class="input" placeholder="如 2402.09353" /></label>
-          <label>官方源码仓库 URL (有源码优先以源码为准) <input id="nt-repo" class="input" placeholder="https://github.com/..." /></label>
+          <label>关联源码仓库 <input id="nt-repo" class="input" placeholder="https://github.com/..." /></label>
+          <label>复现代码来源
+            <select id="nt-source-basis" class="input">
+              <option value="paper_from_scratch">按论文自行实现</option>
+              <option value="official_code">运行官方源码</option>
+              <option value="hybrid">参考或改写官方源码</option>
+            </select>
+          </label>
           <label>上传论文 PDF（仅存本地，生成时按页提取）
             <input type="file" class="input" id="nt-file" accept="application/pdf,.pdf"/>
           </label>

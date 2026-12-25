@@ -156,9 +156,12 @@ class ValueAssessment(BaseModel):
     caveats: list[str] = Field(default_factory=list)
 
 
+SourceBasis = Literal["official_code", "paper_from_scratch", "hybrid"]
+
+
 class ReproArtifact(BaseModel):
     seeds: list[int] = Field(default_factory=list)
-    source_basis: Literal["official_code", "paper_from_scratch", "hybrid"] = "paper_from_scratch"
+    source_basis: SourceBasis = "paper_from_scratch"
     code_repo_url: str = ""
     code_commit: str = ""
     code_vs_paper_diffs: list[str] = Field(default_factory=list)
