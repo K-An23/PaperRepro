@@ -17,11 +17,13 @@ from pydantic import BaseModel, Field
 from pypdf import PdfReader
 
 from .campaign import Plan
+from . import codex_cli
 from .deepseek import request_json
 from .state import atomic_write_json, atomic_write_text
 
 
 class GenerateRequest(BaseModel):
+    provider: Literal["deepseek", "codex"] = "deepseek"
     focus: str = Field(default="", max_length=1000)
     pages: list[int] = Field(default_factory=list, max_length=60)
     seeds: list[int] = Field(default_factory=lambda: [42, 123, 456], min_length=3, max_length=30)
@@ -178,7 +180,11 @@ def generate(path, request, folder):
     inputs = dict(focus=request.focus, pages=pages)
     calls = []
     for attempt in range(2):
-        raw, usage = request_json(PROMPT, inputs, 8000)
+        if request.provider == "codex":
+            folder.mkdir(parents=True, exist_ok=True)
+            raw, usage = codex_cli.request_json(PROMPT, inputs, workspace=folder)
+        else:
+            raw, usage = request_json(PROMPT, inputs, 8000)
         calls.append(usage)
         try:
             draft = validate(raw, pages, request.seeds)

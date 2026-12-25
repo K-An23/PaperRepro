@@ -428,7 +428,7 @@ class PaperReproOrchestrator:
             assessment.caveats.append("示例或手工录入，未验证执行来源")
         if task.campaign and task.campaign.get("generation"):
             assessment.recommended_for_kb = False
-            assessment.caveats.append("DeepSeek 根据论文生成实现，参考数值与代码语义需独立核验，不自动作为已验证经验导出")
+            assessment.caveats.append("模型根据论文生成实现，参考数值与代码语义需独立核验，不自动作为已验证经验导出")
         task.assessment = assessment
 
         metrics_text = " ".join(f"{m.variant_name} {m.metric_name}" for m in task.metrics)

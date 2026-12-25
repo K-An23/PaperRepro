@@ -40,8 +40,8 @@ function loadSSHForm() {
   const cfg = getSavedSSH();
   if (!cfg) return;
   document.getElementById("ssh-host").value = cfg.host || "";
-  document.getElementById("ssh-port").value = cfg.port || 22;
-  document.getElementById("ssh-user").value = cfg.user || "root";
+  document.getElementById("ssh-port").value = cfg.port ?? "";
+  document.getElementById("ssh-user").value = cfg.user ?? "";
   document.getElementById("ssh-key").value = cfg.key_path || "";
   document.getElementById("ssh-workdir").value = cfg.remote_workdir || "~/paper_repro_runs";
   document.getElementById("ssh-conda").value = cfg.conda_env || "";
@@ -50,8 +50,8 @@ function loadSSHForm() {
 function readSSHForm() {
   return {
     host: document.getElementById("ssh-host").value.trim(),
-    port: Number(document.getElementById("ssh-port").value || 22),
-    user: document.getElementById("ssh-user").value.trim() || "root",
+    port: Number(document.getElementById("ssh-port").value) || null,
+    user: document.getElementById("ssh-user").value.trim(),
     key_path: document.getElementById("ssh-key").value.trim(),
     remote_workdir: document.getElementById("ssh-workdir").value.trim() || "~/paper_repro_runs",
     conda_env: document.getElementById("ssh-conda").value.trim(),
@@ -354,10 +354,11 @@ function renderDetail() {
       </p>
       ${t.error ? '<p class="alert-box alert-danger">'+esc(t.error)+'</p>' : ''}
       ${t.pdf_path ? '<div class="sub-surface">'+
-        '<h3 style="margin:0;">从论文生成代码 · DeepSeek</h3>'+
-        '<p class="muted" style="margin:0;">点击生成会将所选 PDF 页的提取文字及实验目标发送至 DeepSeek，最多调用两次，按账户计费。代码需核对后批准运行。</p>'+
+        '<h3 style="margin:0;">从论文生成代码</h3>'+
+        '<p class="muted" style="margin:0;">所选 PDF 页的文字和实验目标会发送给所选模型，最多调用两次。Codex CLI 使用工作台所在电脑的登录，DeepSeek 使用 API 账户。</p>'+
         '<input class="input" id="pdf-focus" placeholder="实验目标 · 如第 4.1 节的主实验与消融，留空由模型选择" style="width:100%">'+
         '<div class="toolbar"><input class="input" id="pdf-pages" placeholder="页码如 1,5,6 · 默认全文">'+
+        '<label>模型 <select class="input" id="pdf-provider"><option value="deepseek">DeepSeek</option><option value="codex">Codex CLI</option></select></label>'+
         '<button class="btn btn-sm btn-primary" id="generate-pdf">生成实验代码</button></div>'+
         '<div id="draft-note" class="muted" style="white-space:pre-wrap;overflow-wrap:anywhere" role="status"></div>'+
         '<details id="draft-detail" hidden><summary>查看生成的源代码与假设</summary><pre id="draft-text" class="code-box" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:380px;overflow:auto"></pre></details></div>' : ""}
@@ -539,13 +540,19 @@ function renderDetail() {
         }
       };
     };
-    if(t.draft){focus.value=t.draft.focus;pages.value=t.draft.pages.join(",");showDraft(t.draft);}
+    const provider=document.getElementById("pdf-provider");
+    if(t.draft){
+      focus.value=t.draft.focus;
+      pages.value=t.draft.pages.join(",");
+      provider.value=t.draft.calls.at(-1).provider||"deepseek";
+      showDraft(t.draft);
+    }
     btn.onclick=async()=>{
       btn.disabled=run.disabled=preview.disabled=true;
-      note.textContent="DeepSeek 正在分析论文与生成实现…";
+      note.textContent=provider.selectedOptions[0].textContent+" 正在分析论文与生成实现…";
       try{
         const result=await api(base+"/generate",{method:"POST",body:JSON.stringify({
-          focus:focus.value.trim(),pages:pages.value.trim()?pages.value.trim().split(/[,，\s]+/).map(Number):[]
+          provider:provider.value,focus:focus.value.trim(),pages:pages.value.trim()?pages.value.trim().split(/[,，\s]+/).map(Number):[]
         })});
         t.draft=result;
         showDraft(result);

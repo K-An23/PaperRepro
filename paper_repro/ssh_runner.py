@@ -28,8 +28,12 @@ class SSHRunner:
         self.cfg = cfg
 
     def _base_ssh_args(self, timeout_sec: int = 15) -> list[str]:
-        if self.cfg.user.startswith("-") or not re.fullmatch(
-            r"[A-Za-z0-9_.:@-]+", f"{self.cfg.user}@{self.cfg.host}"
+        host, user = self.cfg.host, self.cfg.user
+        if (
+            host.startswith("-")
+            or user.startswith("-")
+            or not re.fullmatch(r"[A-Za-z0-9_.:-]+", host)
+            or not re.fullmatch(r"[A-Za-z0-9_.:@-]*", user)
         ):
             raise ValueError("SSH 主机或用户格式无效")
         args = [
@@ -40,12 +44,12 @@ class SSHRunner:
             f"ConnectTimeout={timeout_sec}",
             "-o",
             "BatchMode=yes",
-            "-p",
-            str(self.cfg.port),
         ]
+        if self.cfg.port is not None:
+            args.extend(["-p", str(self.cfg.port)])
         if self.cfg.key_path:
             args.extend(["-i", self.cfg.key_path])
-        args.append(f"{self.cfg.user}@{self.cfg.host}")
+        args.append(f"{user}@{host}" if user else host)
         return args
 
     def run(

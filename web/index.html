@@ -151,9 +151,9 @@
           </button>
         </div>
         <div class="form-grid ssh-grid">
-          <label>SSH 主机地址 (Host) <input id="ssh-host" class="input" placeholder="如 192.168.1.100 或 gpu.example.com" /></label>
-          <label>端口 (Port) <input id="ssh-port" class="input" type="number" value="22" /></label>
-          <label>用户名 (User) <input id="ssh-user" class="input" value="root" /></label>
+          <label>SSH 主机或别名 <input id="ssh-host" class="input" placeholder="如 lab-gpu 或 gpu.example.com" /></label>
+          <label>端口 <input id="ssh-port" class="input" type="number" min="1" max="65535" placeholder="使用 SSH 配置" /></label>
+          <label>用户名 <input id="ssh-user" class="input" placeholder="使用 SSH 配置" /></label>
           <label class="span-2">私钥路径 (Key Path, 可选) <input id="ssh-key" class="input" placeholder="如 C:/Users/hp/.ssh/id_rsa" /></label>
           <label>Conda 环境名 (可选) <input id="ssh-conda" class="input" placeholder="如 base 或 torch" /></label>
           <label class="full">远程工作目录 <input id="ssh-workdir" class="input" value="~/paper_repro_runs" /></label>

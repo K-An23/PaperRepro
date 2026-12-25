@@ -43,7 +43,7 @@ class ValueDecision(str, Enum):
 
 class SSHConfig(BaseModel):
     host: str = ""
-    port: int = 22
+    port: int | None = Field(default=22, ge=1, le=65535)
     user: str = "root"
     key_path: str = ""
     password: str = Field(default="", exclude=True)  # Optional; prefer key auth when available
