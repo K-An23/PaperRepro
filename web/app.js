@@ -353,6 +353,13 @@ function renderDetail() {
         ${t.artifact?.source_dir ? ` · 重放包 <span class="path-chip" title="${esc(t.artifact.source_dir)}">${esc(t.artifact.source_dir)}</span>` : ""}
       </p>
       ${t.error ? '<p class="alert-box alert-danger">'+esc(t.error)+'</p>' : ''}
+      ${t.metrics_from_commands || t.stage === "failed" ? `
+        <div class="sub-surface">
+          <button class="btn btn-sm btn-ghost" id="btn-codex-review">用 Codex 分析结果</button>
+          <p class="muted">发送实验设计、指标与近期日志，由 Codex 判断是否需要调整实验。</p>
+          <div id="codex-review-result" role="status" style="white-space:pre-wrap;overflow-wrap:anywhere"></div>
+        </div>
+      ` : ""}
       ${t.pdf_path ? '<div class="sub-surface">'+
         '<h3 style="margin:0;">从论文生成代码</h3>'+
         '<p class="muted" style="margin:0;">所选 PDF 页的文字和实验目标会发送给所选模型，最多调用两次。Codex CLI 使用工作台所在电脑的登录，DeepSeek 使用 API 账户。</p>'+
@@ -464,6 +471,24 @@ function renderDetail() {
 
   const execute = document.getElementById("btn-run-cmd");
   const evaluate = document.getElementById("btn-evaluate");
+  const codexReview = document.getElementById("btn-codex-review");
+  if(codexReview){
+    const output=document.getElementById("codex-review-result");
+    const labels={finish:"可结束",revise_design:"调整实验设计",fix_execution:"修复执行",collect_evidence:"补充证据"};
+    const showReview=(result)=>{
+      output.textContent=[labels[result.next_action],result.summary,result.rationale].join("\n");
+    };
+    if(t.codex_review) showReview(t.codex_review);
+    codexReview.onclick=async()=>{
+      codexReview.disabled=true;
+      output.textContent="Codex 正在分析实验…";
+      try{
+        t.codex_review=await api("/api/tasks/"+t.task_id+"/codex-review",{method:"POST",body:"{}"});
+        showReview(t.codex_review);
+      }catch(err){output.textContent=err.message;}
+      finally{codexReview.disabled=false;}
+    };
+  }
   execute.disabled = !adapt?.approved || !rp || t.stage === "cancelled";
   evaluate.disabled = !t.metrics.some(m=>m.experiment_type==="main") || ["failed","cancelled","awaiting_adaptation_approval"].includes(t.stage);
   evaluate.onclick = async () => {

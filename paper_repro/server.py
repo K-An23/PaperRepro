@@ -231,6 +231,10 @@ def create_app(workspace: Path | None = None) -> FastAPI:
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc))
 
+    @app.post("/api/tasks/{task_id}/codex-review")
+    def review_with_codex(task_id: str):
+        return orch.review_with_codex(task_id)
+
     @app.post("/api/tasks/{task_id}/evaluate")
     def evaluate_task(task_id: str, req: EvaluateMetricsRequest) -> dict:
         try:
