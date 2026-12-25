@@ -4,26 +4,46 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>PaperRepro · 自主论文复现与价值审计仪表盘</title>
-  <link rel="stylesheet" href="/static/styles.css?v=craft1" />
+  <link rel="stylesheet" href="/static/styles.css?v=craft3" />
 </head>
 <body>
   <div class="app-shell">
     <header class="topbar">
       <div class="brand">
-        <div class="brand-dot"></div>
+        <div class="brand-dot" aria-hidden="true">
+          <svg class="ico" style="width:18px;height:18px;" viewBox="0 0 24 24">
+            <path d="M9 3h6l4 4v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/>
+            <path d="M14 3v5h5M9 13h6M9 17h4"/>
+          </svg>
+        </div>
         <div>
           <h1>PaperRepro</h1>
           <p class="subtitle">自主论文复现 · 消融归因审计 · Agent 知识库沉淀</p>
         </div>
       </div>
       <nav class="nav-tabs">
-        <button class="nav-tab active" data-view="dashboard">复现仪表盘</button>
-        <button class="nav-tab" data-view="kb">可复用知识库 <span id="kb-count-badge" class="pill-count">0</span></button>
-        <button class="nav-tab" data-view="ssh">算力与 SSH 主机</button>
+        <button class="nav-tab active" data-view="dashboard">
+          <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="8" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="15" width="7" height="6" rx="1.5"/></svg>
+          复现仪表盘
+        </button>
+        <button class="nav-tab" data-view="kb">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+          可复用知识库 <span id="kb-count-badge" class="pill-count">0</span>
+        </button>
+        <button class="nav-tab" data-view="ssh">
+          <svg class="ico" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><circle cx="6" cy="6.5" r="1"/><circle cx="6" cy="17.5" r="1"/></svg>
+          算力与 SSH 主机
+        </button>
       </nav>
       <div class="topbar-actions">
-        <button class="btn btn-ghost" id="btn-load-demo" title="加载 3 篇示例复现案例以体验完整流程">载入示例</button>
-        <button class="btn btn-primary" id="btn-new-task">+ 新建论文复现</button>
+        <button class="btn btn-ghost" id="btn-load-demo" title="加载 3 篇示例复现案例以体验完整流程">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          载入示例
+        </button>
+        <button class="btn btn-primary" id="btn-new-task">
+          <svg class="ico" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          新建论文复现
+        </button>
       </div>
     </header>
 
@@ -31,41 +51,53 @@
     <main id="view-dashboard" class="view active">
       <section class="kpi-grid">
         <div class="kpi-card">
-          <span class="kpi-label">复现论文总数</span>
+          <div class="kpi-top">
+            <span class="kpi-label">复现论文总数</span>
+            <span class="kpi-icon"><svg class="ico" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></span>
+          </div>
           <strong class="kpi-value" id="kpi-total">0</strong>
           <span class="kpi-sub">含主实验与消融实验</span>
         </div>
         <div class="kpi-card">
-          <span class="kpi-label">超越 / 持平论文</span>
+          <div class="kpi-top">
+            <span class="kpi-label">超越 / 持平论文</span>
+            <span class="kpi-icon green"><svg class="ico" viewBox="0 0 24 24"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg></span>
+          </div>
           <strong class="kpi-value accent-green" id="kpi-matched">0</strong>
           <span class="kpi-sub">严格统计口径对比</span>
         </div>
         <div class="kpi-card">
-          <span class="kpi-label">判定有价值（待入库）</span>
+          <div class="kpi-top">
+            <span class="kpi-label">判定有价值（待入库）</span>
+            <span class="kpi-icon cyan"><svg class="ico" viewBox="0 0 24 24"><path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z"/></svg></span>
+          </div>
           <strong class="kpi-value accent-cyan" id="kpi-valuable">0</strong>
           <span class="kpi-sub">需用户审核一键纳入</span>
         </div>
         <div class="kpi-card">
-          <span class="kpi-label">已入库可复用资产</span>
+          <div class="kpi-top">
+            <span class="kpi-label">已入库可复用资产</span>
+            <span class="kpi-icon indigo"><svg class="ico" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.3 7 12 12 20.7 7"/><line x1="12" y1="22" x2="12" y2="12"/></svg></span>
+          </div>
           <strong class="kpi-value accent-indigo" id="kpi-inkb">0</strong>
-          <span class="kpi-sub">多标签实处分类 · 零泛类</span>
+          <span class="kpi-sub">多维细粒度归类 · 零泛类</span>
         </div>
       </section>
 
       <section class="workspace-split">
         <!-- Left: Paper List -->
         <div class="panel list-panel">
-          <div class="panel-header">
+          <div class="panel-header" style="align-items:center;">
             <h2>论文复现列表</h2>
             <div class="toolbar">
-              <label class="select-all-label">
+              <label class="select-all-label" title="勾选已完成评估的复现任务">
                 <input type="checkbox" id="chk-select-all" /> 全选
               </label>
               <button class="btn btn-sm btn-primary" id="btn-batch-kb" disabled>批量纳入知识库 (<span id="selected-count">0</span>)</button>
             </div>
           </div>
           <div id="task-list" class="task-list">
-            <div class="empty-state">暂无复现任务。点击右上角「+ 新建论文复现」或「载入示例」开始。</div>
+            <div class="empty-state">暂无复现任务。点击右上角「新建论文复现」或「载入示例」开始。</div>
           </div>
         </div>
 
@@ -82,9 +114,9 @@
         <div class="panel-header">
           <div>
             <h2>Agent 可复用论文知识库</h2>
-            <p class="muted">仅收录经用户确认纳入的复现资产 · 智能多标签实处分类（禁用“其他”泛类）· 支持直接对接 RSI 模型自主微调系统</p>
+            <p class="muted">仅收录经用户确认纳入的复现资产 · 多维细粒度归类（禁用“其他”泛类）· 支持直接对接 RSI 模型自主微调系统</p>
           </div>
-          <div class="toolbar">
+          <div class="filter-bar">
             <select id="kb-filter-module" class="input-select">
               <option value="">全部 RSI 模块</option>
               <option value="data">data（数据处理）</option>
@@ -108,26 +140,29 @@
     <!-- VIEW 3: SSH & RESOURCES -->
     <main id="view-ssh" class="view">
       <section class="panel ssh-panel">
-        <div class="panel-header">
+        <div class="panel-header" style="align-items:center;">
           <div>
             <h2>远程 GPU 主机（SSH）与本地算力探查</h2>
             <p class="muted">配置你的 24GB 显存远程主机，PaperRepro 将在复现前自动探查显存并给出适配方案与耗时预估。</p>
           </div>
-          <button class="btn btn-ghost" id="btn-probe-local">探查本机算力</button>
+          <button class="btn btn-ghost" id="btn-probe-local">
+            <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><line x1="12" y1="3" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="21"/></svg>
+            探查本机算力
+          </button>
         </div>
-        <div class="form-grid">
+        <div class="form-grid ssh-grid">
           <label>SSH 主机地址 (Host) <input id="ssh-host" class="input" placeholder="如 192.168.1.100 或 gpu.example.com" /></label>
           <label>端口 (Port) <input id="ssh-port" class="input" type="number" value="22" /></label>
           <label>用户名 (User) <input id="ssh-user" class="input" value="root" /></label>
-          <label>私钥路径 (Key Path, 可选) <input id="ssh-key" class="input" placeholder="如 C:/Users/hp/.ssh/id_rsa" /></label>
-          <label>远程工作目录 <input id="ssh-workdir" class="input" value="~/paper_repro_runs" /></label>
+          <label class="span-2">私钥路径 (Key Path, 可选) <input id="ssh-key" class="input" placeholder="如 C:/Users/hp/.ssh/id_rsa" /></label>
           <label>Conda 环境名 (可选) <input id="ssh-conda" class="input" placeholder="如 base 或 torch" /></label>
+          <label class="full">远程工作目录 <input id="ssh-workdir" class="input" value="~/paper_repro_runs" /></label>
         </div>
-        <div class="toolbar" style="margin-top: 14px;">
+        <div class="toolbar" style="margin-top: 15px;">
           <button class="btn btn-primary" id="btn-test-ssh">测试 SSH 连接并探查 GPU</button>
           <button class="btn btn-ghost" id="btn-save-ssh">保存为默认 SSH 配置</button>
         </div>
-        <pre id="ssh-probe-output" class="code-box" style="margin-top: 14px;">尚未执行探查。</pre>
+        <pre id="ssh-probe-output" class="code-box" style="margin-top: 15px;">尚未执行算力探查。点击上方「探查本机算力」或「测试 SSH 连接并探查 GPU」查看硬件详情。</pre>
       </section>
     </main>
   </div>
@@ -137,17 +172,19 @@
     <div class="modal">
       <div class="modal-header">
         <h3>新建论文复现任务</h3>
-        <button class="icon-btn" id="btn-close-modal">✕</button>
+        <button class="icon-btn" id="btn-close-modal" aria-label="关闭">
+          <svg class="ico" style="width:14px;height:14px;" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
       </div>
       <div class="modal-body">
         <div class="form-grid">
           <label class="full">论文标题 * <input id="nt-title" class="input" placeholder="如 DoRA: Weight-Decomposed Low-Rank Adaptation" /></label>
           <label>arXiv ID (可选) <input id="nt-arxiv" class="input" placeholder="如 2402.09353" /></label>
           <label>官方源码仓库 URL (有源码优先以源码为准) <input id="nt-repo" class="input" placeholder="https://github.com/..." /></label>
-          <label class="full">选择论文 PDF · 仅保存到工作台，生成时才发送所选页文字
+          <label>上传论文 PDF（仅存本地，生成时按页提取）
             <input type="file" class="input" id="nt-file" accept="application/pdf,.pdf"/>
           </label>
-          <label class="full">或填写本机 PDF 路径 <input id="nt-pdf" class="input" placeholder="D:/papers/xxx.pdf" /></label>
+          <label>或直接填写本机 PDF 路径 <input id="nt-pdf" class="input" placeholder="D:/papers/xxx.pdf" /></label>
           <label class="full">任务概述 <textarea id="nt-overview" class="input" rows="2" placeholder="简述论文试图解决的问题与实验设定..."></textarea></label>
           <label class="full">核心 Insight / 方法主张 <textarea id="nt-insight" class="input" rows="2" placeholder="论文声称有效的核心组件或洞察..."></textarea></label>
           <label>原论文预计显存需求 (GB) <input id="nt-vram" class="input" type="number" value="24" step="1" /></label>
@@ -169,6 +206,6 @@
   </div>
 
   <div id="toast" class="toast"></div>
-  <script src="/static/app.js?v=craft1"></script>
+  <script src="/static/app.js?v=craft3"></script>
 </body>
 </html>

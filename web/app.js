@@ -83,43 +83,80 @@ function esc(str) {
     .replace(/"/g, "&quot;");
 }
 
+function stageNote(stage) {
+  return {
+    planning: "待探查算力或配置实验复现脚本",
+    awaiting_adaptation_approval: "显存/资源需确认适配方案后继续",
+    running_main: "正在执行主实验验证…",
+    running_ablation: "正在执行消融归因实验…",
+    running_diagnostic: "正在执行补充诊断对照…",
+    completed: "实验运行已完成，可汇总指标生成价值评判",
+    failed: "实验运行中断，请查看下方错误详情",
+    cancelled: "实验清单已停止，已保留历史观测记录",
+  }[stage] || `阶段：${stage}`;
+}
+
+function toneForAssessment(a, valueDecision) {
+  const v = valueDecision || a?.value_decision;
+  const c = a?.comparison_verdict;
+  if (v === "valuable" || c === "surpassed") return "tone-ok";
+  if (v === "not_valuable" || c === "below") return "tone-danger";
+  if (v === "conditional" || c === "matched") return "tone-warn";
+  return "";
+}
+
+function truncateText(s, maxLen) {
+  const str = String(s ?? "");
+  return str.length > maxLen ? str.slice(0, maxLen - 1) + "…" : str;
+}
+
 function renderMetricsSVG(metrics) {
   const rows = metrics.filter((m) => m.repro_mean !== null && m.repro_mean !== undefined);
-  if (!rows.length) return '<div class="muted">暂无可视化指标数据。</div>';
+  if (!rows.length) return "";
   const maxVal = Math.max(
     ...rows.flatMap((m) => [m.paper_value || 0, m.repro_mean || 0]),
     1
   );
-  const rowH = 52;
-  const width = 620;
-  const height = rows.length * rowH + 34;
-  const barMaxW = 290;
+  const rowH = 54;
+  const width = 650;
+  const height = rows.length * rowH + 38;
+  const barX = 240;
+  const barMaxW = 270;
 
   let bars = "";
   rows.forEach((m, i) => {
-    const y = 26 + i * rowH;
-    const pw = m.paper_value != null ? Math.max(4, (m.paper_value / maxVal) * barMaxW) : 0;
-    const rw = Math.max(4, (m.repro_mean / maxVal) * barMaxW);
-    const rColor = m.status === "surpassed" ? "#1e9e54" : m.status === "below" ? "#d93829" : "#0071e3";
-    const label = `${m.experiment_type === "main" ? "[主]" : "[消]"} ${m.variant_name}`.slice(0, 26);
+    const y = 30 + i * rowH;
+    const pw = m.paper_value != null ? Math.max(5, (m.paper_value / maxVal) * barMaxW) : 0;
+    const rw = Math.max(5, (m.repro_mean / maxVal) * barMaxW);
+    const rColor = m.status === "surpassed" ? "#1b9650" : m.status === "below" ? "#d93829" : "#0071e3";
+    const fullLabel = `${m.experiment_type === "main" ? "[主]" : "[消]"} ${m.variant_name}`;
+    const label = truncateText(fullLabel, 30);
 
     bars += `
-      <text x="8" y="${y + 13}" font-size="12" fill="#1d1d1f" font-weight="600">${esc(label)}</text>
-      <text x="8" y="${y + 29}" font-size="11" fill="#6e6e73">${esc(m.metric_name)}</text>
-      <rect x="200" y="${y + 2}" width="${barMaxW}" height="12" rx="6" fill="rgba(118,118,128,0.08)" />
-      <rect x="200" y="${y + 2}" width="${pw}" height="12" rx="6" fill="#c7ced8" />
-      <text x="${208 + pw}" y="${y + 12}" font-size="11" fill="#515156">论文 ${m.paper_value ?? "-"}</text>
-      <rect x="200" y="${y + 18}" width="${barMaxW}" height="13" rx="6.5" fill="rgba(118,118,128,0.08)" />
-      <rect x="200" y="${y + 18}" width="${rw}" height="13" rx="6.5" fill="${rColor}" />
-      <text x="${208 + rw}" y="${y + 29}" font-size="11" fill="#1d1d1f" font-weight="600">复现 ${m.repro_mean} ${m.delta_pct != null ? `(${m.delta_pct > 0 ? "+" : ""}${m.delta_pct}%)` : ""}</text>
+      <g>
+        <title>${esc(fullLabel)} (${esc(m.metric_name)})</title>
+        <text x="6" y="${y + 13}" font-size="12" fill="#1d1d1f" font-weight="600">${esc(label)}</text>
+        <text x="6" y="${y + 29}" font-size="11" fill="#68686d">${esc(m.metric_name)}</text>
+        <rect x="${barX}" y="${y + 2}" width="${barMaxW}" height="11.5" rx="5.75" fill="rgba(118,118,128,0.08)" />
+        <rect x="${barX}" y="${y + 2}" width="${pw}" height="11.5" rx="5.75" fill="#c7ced8" />
+        <text x="${barX + pw + 8}" y="${y + 12}" font-size="11" fill="#515156">论文 ${m.paper_value ?? "-"}</text>
+        <rect x="${barX}" y="${y + 18}" width="${barMaxW}" height="12.5" rx="6.25" fill="rgba(118,118,128,0.08)" />
+        <rect x="${barX}" y="${y + 18}" width="${rw}" height="12.5" rx="6.25" fill="${rColor}" />
+        <text x="${barX + rw + 8}" y="${y + 29}" font-size="11" fill="#1d1d1f" font-weight="600">复现 ${m.repro_mean} ${m.delta_pct != null ? `(${m.delta_pct > 0 ? "+" : ""}${m.delta_pct}%)` : ""}</text>
+      </g>
     `;
   });
 
   return `
-    <svg width="100%" viewBox="0 0 ${width} ${height}" style="font-family:var(--font-sans);" xmlns="http://www.w3.org/2000/svg">
-      <text x="200" y="14" font-size="11.5" fill="#6e6e73">● 浅灰：论文报告值　● 彩色：Agent 复现均值</text>
-      ${bars}
-    </svg>
+    <div class="chart-wrap">
+      <svg width="100%" viewBox="0 0 ${width} ${height}" style="font-family:var(--font-sans);" xmlns="http://www.w3.org/2000/svg">
+        <rect x="${barX}" y="6" width="14" height="8" rx="4" fill="#c7ced8" />
+        <text x="${barX + 19}" y="14" font-size="11.5" fill="#68686d">论文报告值</text>
+        <rect x="${barX + 96}" y="6" width="14" height="8" rx="4" fill="#0071e3" />
+        <text x="${barX + 115}" y="14" font-size="11.5" fill="#68686d">Agent 复现实测均值</text>
+        ${bars}
+      </svg>
+    </div>
   `;
 }
 
@@ -139,27 +176,33 @@ function updateKPIs() {
 function renderTaskList() {
   const container = document.getElementById("task-list");
   if (!state.tasks.length) {
-    container.innerHTML = '<div class="empty-state">暂无复现任务。点击右上角「+ 新建论文复现」或「载入示例」开始。</div>';
+    container.innerHTML = `<div class="empty-state">
+      <span class="empty-orb"><svg class="ico" style="width:22px;height:22px;" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></span>
+      <strong style="color:var(--text);">暂无复现任务</strong>
+      <span>点击右上角「新建论文复现」或「载入示例」开始。</span>
+    </div>`;
     return;
   }
 
   container.innerHTML = state.tasks
     .map((t) => {
       const a = t.assessment_version === 2 ? t.assessment : null;
+      const canCheck = a && t.stage === "completed";
       const checked = state.checkedTaskIds.has(t.task_id) ? "checked" : "";
       const selected = state.selectedTaskId === t.task_id ? "selected" : "";
-      const oneLine = a ? a.one_line_summary : `当前阶段：${t.stage}`;
+      const oneLine = a ? a.one_line_summary : stageNote(t.stage);
+      const tone = toneForAssessment(a);
       return `
         <div class="task-card ${selected}" data-id="${esc(t.task_id)}">
           <div class="task-card-top">
-            <input type="checkbox" class="task-chk" ${a ? "" : "disabled"} data-id="${esc(t.task_id)}" ${checked} />
+            <input type="checkbox" class="task-chk" ${canCheck ? "" : 'disabled title="完成复现并生成价值评估后可勾选归档"'} data-id="${esc(t.task_id)}" ${checked} />
             <div class="task-title">${esc(t.title)}</div>
           </div>
-          <div class="one-line">${esc(oneLine)}</div>
+          <div class="one-line ${tone}">${esc(oneLine)}</div>
           <div class="badge-row">
             ${a ? `<span class="badge b-${a.comparison_verdict}">${verdictLabel(a.comparison_verdict)}</span>` : `<span class="badge b-neutral">${esc(t.stage)}</span>`}
             ${a ? `<span class="badge b-${a.value_decision}">${valueLabel(a.value_decision)}</span>` : ""}
-            ${t.in_kb ? '<span class="badge b-inkb">已入知识库</span>' : ""}
+            ${t.in_kb ? '<span class="badge b-inkb">✓ 已入知识库</span>' : ""}
             ${(t.suggested_categories || []).slice(0, 2).map((c) => `<span class="badge b-cat">${esc(c)}</span>`).join("")}
           </div>
         </div>
@@ -196,7 +239,11 @@ function renderDetail() {
   const panel = document.getElementById("detail-panel");
   const t = state.tasks.find((x) => x.task_id === state.selectedTaskId);
   if (!t) {
-    panel.innerHTML = '<div class="empty-state detail-empty">请在左侧选择一篇论文查看复现对比图表、消融归因、严格价值评判与实验重放资产。</div>';
+    panel.innerHTML = `<div class="empty-state detail-empty">
+      <span class="empty-orb"><svg class="ico" style="width:22px;height:22px;" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></span>
+      <strong style="color:var(--text);">选择一篇论文查看复现详情</strong>
+      <span>左侧点击任意任务可查看指标对比图表、消融归因审计、价值评判与实验重放资产。</span>
+    </div>`;
     return;
   }
 
@@ -212,24 +259,25 @@ function renderDetail() {
       ? t.artifact?.dockerfile || "复现完成后自动生成 Dockerfile。"
       : state.activeCodeTab === "yaml"
       ? t.artifact?.reproducibility_yaml || "复现完成后自动生成 reproducibility.yaml。"
-      : (t.logs || []).join("\n");
+      : (t.logs || []).join("\n") || "暂无运行日志。";
 
   panel.innerHTML = `
     <div class="detail-section">
       <div class="panel-header" style="margin-bottom:8px;">
         <div>
-          <h2 style="margin:0;font-size:17px;">${esc(t.title)}</h2>
-          <p class="muted">Task ID: ${esc(t.task_id)} · 声明的源码来源（未核验）: ${esc(t.artifact?.source_basis || "-")} · 目标: ${esc(t.execution_target)}</p>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <h2 style="margin:0;font-size:17.5px;">${esc(t.title)}</h2>
+            ${t.in_kb ? '<span class="badge b-inkb">✓ 已归档入库</span>' : ""}
+          </div>
+          <p class="muted">Task ID: <code>${esc(t.task_id)}</code> · 声明的源码来源（未核验）: <code>${esc(t.artifact?.source_basis || "-")}</code> · 目标: <code>${esc(t.execution_target)}</code></p>
         </div>
         <div class="toolbar">
           <button class="btn btn-sm btn-ghost" id="btn-reprobe">重新探查算力</button>
-          ${t.in_kb
-            ? '<span class="badge b-inkb">已纳入知识库</span>'
-            : '<button class="btn btn-sm btn-primary" id="btn-ingest-one">确认归档</button>'}
+          ${t.in_kb ? "" : '<button class="btn btn-sm btn-primary" id="btn-ingest-one">确认归档</button>'}
           <button class="btn btn-sm btn-danger" id="btn-delete-task">删除</button>
         </div>
       </div>
-      <p style="font-size:13px;color:#334155;margin:6px 0;"><strong>任务概述：</strong>${esc(t.task_overview || "未填写")}</p>
+      <p style="font-size:13px;color:#334155;margin:6px 0 10px;"><strong>任务概述：</strong>${esc(t.task_overview || "未填写")}</p>
       <div class="badge-row">
         ${(t.suggested_categories || []).map((c) => `<span class="badge b-cat">${esc(c)}</span>`).join("")}
       </div>
@@ -238,7 +286,7 @@ function renderDetail() {
     ${adapt && adapt.needed && adapt.approved === null ? `
       <div class="detail-section">
         <div class="alert-box alert-warn">
-          <strong>⚠️ 资源不足，需用户确认适配方案：</strong>${esc(adapt.reason)}<br/>
+          <strong>资源不足，需确认适配方案：</strong>${esc(adapt.reason)}<br/>
           <strong>预计资源与耗时：</strong>${adapt.estimated_vram_gb} GB 显存 · 约 ${adapt.estimated_minutes} 分钟<br/>
           <strong>结论影响分析：</strong>${esc(adapt.conclusion_impact_analysis)}
           <pre class="code-box" style="margin-top:8px;max-height:140px;">${esc(JSON.stringify(adapt.adapted_setting, null, 2))}</pre>
@@ -254,15 +302,15 @@ function renderDetail() {
       <div class="detail-section">
         <h3>复现结论与严格价值判断</h3>
         <div class="alert-box ${a.value_decision === "valuable" ? "alert-ok" : a.value_decision === "conditional" ? "alert-warn" : "alert-danger"}">
-          <div style="font-size:14px;font-weight:700;margin-bottom:4px;">一句话概括：${esc(a.one_line_summary)}</div>
+          <div style="font-size:14px;font-weight:600;margin-bottom:4px;">一句话概括：${esc(a.one_line_summary)}</div>
           <div><strong>价值判定：</strong>${valueLabel(a.value_decision)}（解决提出的问题：${a.solves_claimed_problem == null ? "证据不足" : a.solves_claimed_problem ? "是" : "否"}）</div>
-          <p>${a.recommended_for_kb ? "用户确认归档后可供 RSI 使用" : "仅供复核与归档，不导出到 RSI"}</p>
+          <p style="margin:6px 0;">${a.recommended_for_kb ? "用户确认归档后可供 RSI 微调系统自动检索使用。" : "仅供复核与归档备查，不导出到 RSI 微调系统。"}</p>
           <div style="margin-top:4px;"><strong>统计证据：</strong>${esc(a.statistical_support)}</div>
           <div style="margin-top:6px;"><strong>批判性评判：</strong>${esc(a.critical_review)}</div>
         </div>
         ${audit && audit.suspicious_discrepancy ? `
           <div class="alert-box alert-danger">
-            <strong>🔍 消融-主实验归因异常警示：</strong>${esc(audit.diagnosis)}
+            <strong>消融-主实验归因异常警示：</strong>${esc(audit.diagnosis)}
             <ul style="margin:6px 0 0 18px;padding:0;">
               ${(audit.extra_ablations_proposed || []).map((x) => `<li>${esc(x)}</li>`).join("")}
             </ul>
@@ -273,15 +321,15 @@ function renderDetail() {
 
     <div class="detail-section">
       <h3>主实验与消融实验指标对比</h3>
-      <div class="chart-wrap">${renderMetricsSVG(t.metrics || [])}</div>
+      ${renderMetricsSVG(t.metrics || [])}
       ${(t.metrics || []).length ? `
         <table class="metrics-table">
           <thead><tr><th>类型</th><th>实验变体</th><th>指标</th><th>论文值</th><th>复现均值 ± Std</th><th>差距</th><th>判定</th></tr></thead>
           <tbody>
             ${t.metrics.map((m) => `
               <tr>
-                <td>${esc(m.experiment_type)}</td>
-                <td>${esc(m.variant_name)}</td>
+                <td><code>${esc(m.experiment_type)}</code></td>
+                <td style="font-weight:500;">${esc(m.variant_name)}</td>
                 <td>${esc(m.metric_name)}</td>
                 <td>${m.paper_value ?? "-"}</td>
                 <td>${m.repro_mean != null ? `${m.repro_mean} ± ${m.repro_std ?? "—"}` : "-"}</td>
@@ -291,43 +339,59 @@ function renderDetail() {
             `).join("")}
           </tbody>
         </table>
-      ` : '<div class="muted">暂无实验指标。可执行复现命令或录入实测指标。</div>'}
+      ` : '<div class="sub-surface" style="align-items:center;text-align:center;padding:22px;"><span class="muted" style="margin:0;">暂无实验实测指标。在下方执行复现命令或实验清单后将自动绘制论文对比图与统计表。</span></div>'}
     </div>
 
     <div class="detail-section">
-      <h3>执行实验与评估</h3>
-      <p class="muted">当前阶段 · ${esc(t.stage)} · 运行目录 ${esc(t.ssh_config?.remote_workdir || "本地任务目录")}</p>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+        <h3 style="margin:0;">执行实验与评估</h3>
+        <button class="btn btn-sm btn-ghost" id="btn-evaluate">汇总已有指标并重新评估</button>
+      </div>
+      <p class="muted" style="margin-bottom:10px;">
+        当前阶段 <span class="badge b-neutral">${esc(t.stage)}</span>
+        · 运行目录 <span class="path-chip" title="${esc(t.ssh_config?.remote_workdir || "本地任务目录")}">${esc(t.ssh_config?.remote_workdir || "本地任务目录")}</span>
+        ${t.artifact?.source_dir ? ` · 重放包 <span class="path-chip" title="${esc(t.artifact.source_dir)}">${esc(t.artifact.source_dir)}</span>` : ""}
+      </p>
       ${t.error ? '<p class="alert-box alert-danger">'+esc(t.error)+'</p>' : ''}
       ${t.pdf_path ? '<div class="sub-surface">'+
-        '<h3>从论文生成代码 · DeepSeek</h3>'+
-        '<p class="muted">点击生成会将所选 PDF 页的提取文字及实验目标发送至 DeepSeek，最多调用两次，按账户计费。代码需核对后批准运行。</p>'+
+        '<h3 style="margin:0;">从论文生成代码 · DeepSeek</h3>'+
+        '<p class="muted" style="margin:0;">点击生成会将所选 PDF 页的提取文字及实验目标发送至 DeepSeek，最多调用两次，按账户计费。代码需核对后批准运行。</p>'+
         '<input class="input" id="pdf-focus" placeholder="实验目标 · 如第 4.1 节的主实验与消融，留空由模型选择" style="width:100%">'+
         '<div class="toolbar"><input class="input" id="pdf-pages" placeholder="页码如 1,5,6 · 默认全文">'+
         '<button class="btn btn-sm btn-primary" id="generate-pdf">生成实验代码</button></div>'+
         '<div id="draft-note" class="muted" style="white-space:pre-wrap;overflow-wrap:anywhere" role="status"></div>'+
         '<details id="draft-detail" hidden><summary>查看生成的源代码与假设</summary><pre id="draft-text" class="code-box" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:380px;overflow:auto"></pre></details></div>' : ""}
-      <p class="muted">可选本机 .py 文件。使用 python {script} main 等命令自动上传并保存脚本。适配设置由脚本读取 PAPER_REPRO_SETTINGS。</p>
-      <input id="exec-script" class="input" placeholder="可选 · 本机 Python 脚本路径" style="width:100%"/>
-      <details style="margin:14px 0" id="campaign-panel" ${t.campaign ? "open":""}>
-        <summary>自主实验 · 按清单运行主实验、消融与条件诊断</summary>
-        <p class="muted">填入上方脚本路径。可从脚本声明读取清单，也可在下方粘贴 JSON。仅当主实验达到参考水平且消融证据不足时，才追加清单中的诊断对照。</p>
-        <textarea class="input" id="experiment-plan" rows="5" style="width:100%;font-family:monospace" placeholder="留空读取脚本中的 # PAPER_REPRO_PLAN:"></textarea>
+
+      <div style="margin:10px 0;">
+        <label style="display:flex;flex-direction:column;gap:5px;font-size:12.5px;font-weight:500;color:var(--text-secondary);">
+          关联本机实验脚本（可选 · 执行 python {script} main 等命令时自动同步）
+          <input id="exec-script" class="input" placeholder="如 D:/experiments/repro_dora.py（适配设置由脚本读取 PAPER_REPRO_SETTINGS）" style="width:100%"/>
+        </label>
+      </div>
+
+      <details style="margin:12px 0" id="campaign-panel" ${t.campaign ? "open":""}>
+        <summary>自主实验清单 · 按计划运行主实验、消融与条件诊断</summary>
+        <p class="muted">填入上方脚本路径后，可从脚本声明读取清单或在下方粘贴 JSON。仅当主实验达标且消融证据不足时追加诊断对照。</p>
+        <textarea class="input" id="experiment-plan" rows="4" style="width:100%;font-family:var(--font-mono);" placeholder="留空则自动读取脚本中的 # PAPER_REPRO_PLAN:"></textarea>
         <div class="toolbar">
           <button class="btn btn-sm btn-ghost" id="preview-plan">预览实验与预算</button>
           <button class="btn btn-sm btn-primary" id="run-plan" disabled>批准清单并运行</button>
-          <button class="btn btn-sm btn-ghost" id="stop-plan" style="display:none">本项结束后停止</button>
+          <button class="btn btn-sm btn-danger" id="stop-plan" style="display:none">本项结束后停止</button>
         </div>
-        <pre id="plan-review" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>
-        <div id="plan-progress" role="status"></div>
+        <pre id="plan-review" class="code-box" style="display:none;white-space:pre-wrap;overflow-wrap:anywhere"></pre>
+        <div id="plan-progress" class="muted" role="status"></div>
       </details>
-      <select id="exec-stage" class="input"><option value="running_main">主实验</option><option value="running_ablation">消融</option><option value="running_diagnostic">补充诊断</option></select>
-      <button class="btn btn-sm btn-primary" id="btn-evaluate">汇总已有指标并评估</button>
-      ${t.artifact?.source_dir ? '<p class="muted">重放包 · '+esc(t.artifact.source_dir)+'</p>' : ''}
-      <div class="toolbar">
-        <input id="exec-cmd-input" class="input" style="flex:1;" placeholder="如 python run_repro.py --seed 42（输出 PAPER_REPRO_METRIC: {...} 可自动解析）" />
+
+      <div class="exec-bar">
+        <select id="exec-stage" class="input" title="选择本次执行所属实验阶段">
+          <option value="running_main">主实验阶段</option>
+          <option value="running_ablation">消融实验阶段</option>
+          <option value="running_diagnostic">补充诊断阶段</option>
+        </select>
+        <input id="exec-cmd-input" class="input" placeholder="单条命令执行，如 python run_repro.py --seed 42（输出 PAPER_REPRO_METRIC: {...} 自动解析）" />
         <button class="btn btn-sm btn-primary" id="btn-run-cmd">执行命令</button>
       </div>
-      ${rp ? `<p class="muted" style="margin-top:6px;">已探查环境：${esc(rp.target)} (${esc(rp.hostname)}) · GPU: ${rp.gpus?.length ? rp.gpus.map((g) => `${g.name} ${(g.memory_free_mb / 1024).toFixed(1)}GB 空闲`).join(", ") : "无"}</p>` : ""}
+      ${rp ? `<p class="muted" style="margin-top:8px;">已探查硬件：<code>${esc(rp.target)} (${esc(rp.hostname)})</code> · GPU: ${rp.gpus?.length ? rp.gpus.map((g) => `<strong>${esc(g.name)}</strong> ${(g.memory_free_mb / 1024).toFixed(1)} GB 空闲`).join("，") : "未检测到独立 GPU（CPU 模式）"}</p>` : ""}
     </div>
 
     <div class="detail-section">
@@ -447,7 +511,7 @@ function renderDetail() {
     execute.title="请另建任务执行清单外命令";
   }
   let approval="";
-  script.oninput = planInput.oninput = () => { approval=""; run.disabled=true; review.textContent=""; };
+  script.oninput = planInput.oninput = () => { approval=""; run.disabled=true; review.textContent=""; review.style.display="none"; };
   const payload=()=>({script_path:script.value.trim(),plan:planInput.value.trim()?JSON.parse(planInput.value):null});
   const base="/api/tasks/"+t.task_id;
   if(t.pdf_path){
@@ -499,6 +563,7 @@ function renderDetail() {
       approval=info.approval;
       planInput.value=JSON.stringify(info.plan,null,2);
       const count=info.steps.length;
+      review.style.display = "block";
       review.textContent=[
         "最多 "+count+" 项 × "+info.plan.seeds.length+" 个种子 · 每项超时 "+info.plan.timeout_sec+" 秒",
         "SHA-256 "+info.sha256,
@@ -507,7 +572,7 @@ function renderDetail() {
         adapt?.approved?"":"请先探查资源并完成适配审批"
       ].join("\n");
       run.disabled=!adapt?.approved || !rp || t.stage==="cancelled";
-    } catch(e){review.textContent=e.message;}
+    } catch(e){review.style.display="block";review.textContent=e.message;}
     finally{preview.disabled=script.readOnly=planInput.readOnly=false;}
   };
   preview.onclick=previewPlan;
@@ -566,23 +631,29 @@ async function renderKB() {
 
   const grid = document.getElementById("kb-grid");
   if (!data.entries.length) {
-    grid.innerHTML = '<div class="empty-state">当前筛选条件下暂无已入库论文。请在仪表盘勾选或点击「一键纳入知识库」。</div>';
+    grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">
+      <span class="empty-orb"><svg class="ico" style="width:22px;height:22px;" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg></span>
+      <strong style="color:var(--text);">当前筛选条件下暂无已入库论文</strong>
+      <span>在复现仪表盘勾选已完成评估的论文或点击「确认归档」即可沉淀至此。</span>
+    </div>`;
     return;
   }
   grid.innerHTML = data.entries
     .map(
       (e) => `
       <div class="kb-card">
-        <div style="font-weight:700;font-size:14.5px;">${esc(e.title)}</div>
-        <div class="one-line" style="margin:0;">${esc(e.one_line_repro_summary || e.task_overview)}</div>
+        <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;">
+          <div style="font-weight:600;font-size:15px;line-height:1.4;">${esc(e.title)}</div>
+          <span class="badge ${e.verified ? "b-surpassed" : "b-neutral"}">${e.verified ? "✓ 已验证导出" : "仅归档备查"}</span>
+        </div>
+        <div class="one-line ${toneForAssessment(null, e.value_decision)}" style="margin:2px 0;">${esc(e.one_line_repro_summary || e.task_overview)}</div>
         <div class="badge-row">
           <span class="badge b-${e.value_decision}">${valueLabel(e.value_decision)}</span>
           ${(e.categories || []).map((c) => `<span class="badge b-cat">${esc(c)}</span>`).join("")}
         </div>
-        <div class="muted">${e.verified ? "已验证 · 可供 RSI 使用" : "仅归档 · 未导出"}</div>
         <div class="muted"><strong>核心 Insight：</strong>${esc(e.core_insight)}</div>
-        <div class="muted"><strong>RSI 模块：</strong>${(e.rsi_modules || []).join(", ")}</div>
-        <div class="muted"><strong>复现资产路径：</strong><code>${esc(e.repro_code_dir)}</code></div>
+        <div class="muted"><strong>对接 RSI 模块：</strong>${(e.rsi_modules || []).map(m => `<code>${esc(m)}</code>`).join(" ") || "—"}</div>
+        <div class="muted"><strong>复现资产目录：</strong><span class="path-chip" title="${esc(e.repro_code_dir)}">${esc(e.repro_code_dir)}</span></div>
       </div>
     `
     )
