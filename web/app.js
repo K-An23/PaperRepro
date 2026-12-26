@@ -367,6 +367,13 @@ function renderDetail() {
         '<div class="toolbar"><input class="input" id="pdf-pages" placeholder="页码如 1,5,6 · 默认全文">'+
         '<label>模型 <select class="input" id="pdf-provider"><option value="deepseek">DeepSeek</option><option value="codex">Codex CLI</option></select></label>'+
         '<button class="btn btn-sm btn-primary" id="generate-pdf">生成实验代码</button></div>'+
+        '<details id="paper-assets"><summary>准备模型与数据</summary>'+
+        '<p class="muted">Codex 根据论文和关联仓库确定资源。执行前会检查目标主机缓存并同步缺失文件。</p>'+
+        '<div class="toolbar"><input class="input" id="asset-source-files" aria-label="官方源文件路径" placeholder="源码路径，可留空自动选择">'+
+        '<input class="input" id="asset-source-revision" aria-label="源码分支或提交" placeholder="源码分支或提交 · 默认 main">'+
+        '<button class="btn btn-sm btn-ghost" id="resolve-assets">解析资源版本</button>'+
+        '<button class="btn btn-sm btn-ghost" id="prepare-assets">立即准备</button></div>'+
+        '<div id="asset-note" role="status" style="white-space:pre-wrap;overflow-wrap:anywhere"></div></details>'+
         '<div id="draft-note" class="muted" style="white-space:pre-wrap;overflow-wrap:anywhere" role="status"></div>'+
         '<details id="draft-detail" hidden><summary>查看生成的源代码与假设</summary><pre id="draft-text" class="code-box" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:380px;overflow:auto"></pre></details></div>' : ""}
 
@@ -540,6 +547,44 @@ function renderDetail() {
   script.oninput = planInput.oninput = () => { approval=""; run.disabled=true; review.textContent=""; review.style.display="none"; };
   const payload=()=>({script_path:script.value.trim(),plan:planInput.value.trim()?JSON.parse(planInput.value):null});
   const base="/api/tasks/"+t.task_id;
+  if(t.pdf_path){
+    const resolve=document.getElementById("resolve-assets");
+    const prepare=document.getElementById("prepare-assets");
+    const note=document.getElementById("asset-note");
+    const display=()=>{
+      const list=t.asset_manifest?.assets||[];
+      note.textContent=[
+        ...list.map(item=>item.name+" · "+item.repo+" @ "+item.revision+" · "+item.files.length+" 个文件"),
+        t.asset_manifest?.notes,
+        t.asset_receipt&&"已核验 "+t.asset_receipt.files.length+" 个文件"
+      ].filter(Boolean).join("\n");
+      prepare.disabled=!list.length;
+    };
+    if(t.asset_manifest) document.getElementById("paper-assets").open=true;
+    display();
+    const action=async(task,message)=>{
+      resolve.disabled=prepare.disabled=true;
+      note.textContent=message;
+      try{
+        await task();
+        display();
+      }catch(err){note.textContent=err.message;}
+      finally{resolve.disabled=false;prepare.disabled=!t.asset_manifest;}
+    };
+    resolve.onclick=()=>action(async()=>{
+      const pages=document.getElementById("pdf-pages").value.trim();
+      t.asset_manifest=await api(base+"/assets/resolve",{method:"POST",body:JSON.stringify({
+        focus:document.getElementById("pdf-focus").value.trim(),
+        pages:pages?pages.split(/[,，\s]+/).map(Number):[],
+        source_revision:document.getElementById("asset-source-revision").value.trim()||"main",
+        source_files:document.getElementById("asset-source-files").value.trim().split(/[,，\s]+/).filter(Boolean)
+      })});
+      t.asset_receipt=null;
+    },"Codex 正在核对论文、仓库和资源版本…");
+    prepare.onclick=()=>action(async()=>{
+      t.asset_receipt=await api(base+"/assets/prepare",{method:"POST",body:"{}"});
+    },"正在检查缓存并核验缺失的文件…");
+  }
   if(t.pdf_path){
     const btn=document.getElementById("generate-pdf");
     const focus=document.getElementById("pdf-focus");

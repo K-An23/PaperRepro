@@ -175,16 +175,25 @@ def validate(result, pages, seeds):
     return draft
 
 
-def generate(path, request, folder):
+def generate(path, request, folder, assets=None):
     pages, digest = extract(path, request.pages)
     inputs = dict(focus=request.focus, pages=pages)
+    prompt = PROMPT
+    if assets:
+        inputs["assets"] = assets["assets"]
+        prompt += (
+            "\nFor declared assets, the runtime supplies prepared_asset(name) as a local pathlib.Path, "
+            "and load_prepared_causal_lm(name, device) returning a local Hugging Face model and tokenizer. "
+            "Use the latter to load approved model weights. Do not run downloaded source within a generated draft. "
+            "If the experiment requires executing an official data generator, explain the need for a reviewed script."
+        )
     calls = []
     for attempt in range(2):
         if request.provider == "codex":
             folder.mkdir(parents=True, exist_ok=True)
-            raw, usage = codex_cli.request_json(PROMPT, inputs, workspace=folder)
+            raw, usage = codex_cli.request_json(prompt, inputs, workspace=folder)
         else:
-            raw, usage = request_json(PROMPT, inputs, 8000)
+            raw, usage = request_json(prompt, inputs, 8000)
         calls.append(usage)
         try:
             draft = validate(raw, pages, request.seeds)

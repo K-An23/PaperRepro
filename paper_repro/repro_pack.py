@@ -24,6 +24,8 @@ def build_reproducibility_yaml(task: PaperTask) -> str:
         "metrics": [m.model_dump(mode="json") for m in task.metrics],
         "commands": task.artifact.command_log,
         "campaign": task.campaign,
+        "asset_manifest": task.artifact.asset_manifest,
+        "asset_receipt": task.artifact.asset_receipt,
         "from_command_output": task.evaluated_from_run,
         "hardware": {
             "target": task.resource_profile.target if task.resource_profile else task.execution_target,
@@ -163,7 +165,9 @@ def materialize_repro_bundle(task: PaperTask, task_dir: Path) -> PaperTask:
     for source in (task_dir / "src").glob("experiment_*.py"):
         if not task.campaign or source.stem == "experiment_" + task.campaign["sha256"][:16]:
             shutil.copyfile(source, src_dir / source.name)
-    settings = task.adaptation.adapted_setting if task.adaptation else {}
+    settings = dict(task.adaptation.adapted_setting) if task.adaptation else {}
+    if task.artifact.asset_receipt:
+        settings["assets"] = task.artifact.asset_receipt["paths"]
     cmds = "\n".join(task.artifact.command_log) or "echo 'No recorded commands' >&2\nexit 1"
     atomic_write_text(src_dir / "run_repro.sh",
         "#!/usr/bin/env bash\nset -euo pipefail\nexport PAPER_REPRO_SETTINGS=" +

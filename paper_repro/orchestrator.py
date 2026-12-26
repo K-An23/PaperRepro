@@ -182,7 +182,7 @@ class PaperReproOrchestrator:
         task = self.store.load(task_id)
         if not task.pdf_path:
             raise ValueError("请先提供本地论文 PDF")
-        draft = generate(task.pdf_path, request, self.store.task_dir(task_id))
+        draft = generate(task.pdf_path, request, self.store.task_dir(task_id), task.asset_manifest)
         task.draft = draft
         task.codex_review = None
         task.logs.append(f"[PDF] {draft['calls'][-1]['model']} 已生成待核对的实验代码，未执行。")
@@ -284,6 +284,42 @@ class PaperReproOrchestrator:
         return self.record_metrics_and_evaluate(task_id)
 
     @exclusive
+    def resolve_assets(self, task_id, request):
+        from .assets import resolve
+
+        task = self.store.load(task_id)
+        task.asset_manifest = resolve(task, request, self.store.task_dir(task_id))
+        task.asset_receipt = None
+        task.logs.append("[ASSETS] Codex 已确认资源来源，上游版本和文件校验值已锁定。")
+        return self.store.save(task).asset_manifest
+
+    @exclusive
+    def prepare_assets(self, task_id):
+        from .assets import prepare
+
+        task = self.store.load(task_id)
+        if not task.asset_manifest:
+            raise ValueError("请先解析资源清单")
+        if hashlib.sha256(Path(task.pdf_path).read_bytes()).hexdigest() != task.asset_manifest["pdf_sha256"]:
+            raise ValueError("论文已变化，请重新解析资源清单")
+        runner = SSHRunner(task.ssh_config) if task.execution_target == "ssh" else None
+        task.asset_receipt = None
+        self.store.save(task)
+
+        def log(message):
+            task.logs.append("[ASSETS] " + message)
+            self.store.save(task)
+
+        try:
+            task.asset_receipt = prepare(task.asset_manifest, self.store.workspace,
+                                         self.store.task_dir(task_id), runner, log)
+        except (OSError, RuntimeError, ValueError) as exc:
+            log(str(exc))
+            raise
+        self.store.save(task)
+        return task.asset_receipt
+
+    @exclusive
     def review_with_codex(self, task_id):
         task = self.store.load(task_id)
         if not task.metrics_from_commands and task.stage != TaskStage.FAILED:
@@ -358,6 +394,10 @@ class PaperReproOrchestrator:
             self.store.save(task)
             raise PermissionError(task.error)
         task.resource_profile = fresh
+        if task.asset_manifest and (not expected or len(task.campaign["history"]) == 1):
+            self.prepare_assets(task_id)
+            task = self.store.load(task_id)
+            task.resource_profile = fresh
         folder = self.store.task_dir(task_id)
         if script_path:
             file = Path(script_path)
@@ -398,7 +438,9 @@ class PaperReproOrchestrator:
                 self.store.save(task)
 
         try:
-            settings = task.adaptation.adapted_setting
+            settings = dict(task.adaptation.adapted_setting)
+            if task.asset_receipt:
+                settings["assets"] = task.asset_receipt["paths"]
             if runner:
                 if script_path:
                     sent = runner.upload_file(target, cfg.remote_workdir.rstrip("/\\") + "/src/" + filename)
@@ -416,6 +458,8 @@ class PaperReproOrchestrator:
                 plan.verify(arm, metrics)
                 compute_metric_stats(metrics[0])
             task.artifact.command_log.append(command)
+            task.artifact.asset_manifest = task.asset_manifest
+            task.artifact.asset_receipt = task.asset_receipt
 
             def identity(m):
                 return (m.dataset, m.experiment_type, m.variant_name, m.metric_name)

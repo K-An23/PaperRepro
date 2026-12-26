@@ -171,6 +171,8 @@ class ReproArtifact(BaseModel):
     reproducibility_yaml: str = ""
     source_dir: str = ""
     command_log: list[str] = Field(default_factory=list)
+    asset_manifest: dict[str, Any] | None = None
+    asset_receipt: dict[str, Any] | None = None
 
 
 class PaperTask(BaseModel):
@@ -197,6 +199,8 @@ class PaperTask(BaseModel):
     campaign: dict[str, Any] | None = None
     draft: dict[str, Any] | None = None
     codex_review: dict[str, Any] | None = None
+    asset_manifest: dict[str, Any] | None = None
+    asset_receipt: dict[str, Any] | None = None
     metrics_from_commands: bool = False
     evaluated_from_run: bool = False
     assessment_version: int = 0

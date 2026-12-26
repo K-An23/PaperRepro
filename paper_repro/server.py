@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .campaign import CampaignRequest
+from .assets import AssetRequest
 from .pdf_agent import GenerateRequest
 from .classifier import list_taxonomy
 from .orchestrator import PaperReproOrchestrator
@@ -237,6 +238,14 @@ def create_app(workspace: Path | None = None) -> FastAPI:
     @app.post("/api/tasks/{task_id}/codex-review")
     def review_with_codex(task_id: str):
         return orch.review_with_codex(task_id)
+
+    @app.post("/api/tasks/{task_id}/assets/resolve")
+    def resolve_assets(task_id: str, req: AssetRequest):
+        return orch.resolve_assets(task_id, req)
+
+    @app.post("/api/tasks/{task_id}/assets/prepare")
+    def prepare_assets(task_id: str):
+        return orch.prepare_assets(task_id)
 
     @app.post("/api/tasks/{task_id}/evaluate")
     def evaluate_task(task_id: str, req: EvaluateMetricsRequest) -> dict:

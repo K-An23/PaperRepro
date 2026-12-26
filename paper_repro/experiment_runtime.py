@@ -5,6 +5,7 @@ import gzip
 import hashlib
 import json
 import math
+import os
 import random
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -34,6 +35,24 @@ MNIST = {
     "t10k-images-idx3-ubyte.gz": "8d422c7b0a1c1c79245a5bcf07fe86e33eeafee792b84584aec276f5a2dbc4e6",
     "t10k-labels-idx1-ubyte.gz": "f7ae60f92e00ec6debd23a6088c31dbd2371eca3ffa0defaefb259924204aec6",
 }
+
+
+def prepared_asset(name):
+    paths = json.loads(os.environ.get("PAPER_REPRO_SETTINGS", "{}")).get("assets", {})
+    if name not in paths:
+        raise ValueError("Missing prepared asset: " + name)
+    return Path(paths[name])
+
+
+def load_prepared_causal_lm(name, device):
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    path = prepared_asset(name)
+    tokenizer = AutoTokenizer.from_pretrained(path, local_files_only=True, trust_remote_code=False)
+    model = AutoModelForCausalLM.from_pretrained(
+        path, local_files_only=True, trust_remote_code=False, use_safetensors=True,
+    )
+    return model.to(device).eval(), tokenizer
 
 
 def load_mnist(device, binary):

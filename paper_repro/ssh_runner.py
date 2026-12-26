@@ -102,6 +102,20 @@ class SSHRunner:
             return True, res.stdout.strip()
         return False, (res.stderr or res.stdout or "SSH connection failed").strip()
 
+    def upload_asset(self, local_path: Path, remote_path: str) -> None:
+        args = self._base_ssh_args()
+        flags = ["-P" if item == "-p" else item for item in args[1:-1]]
+        try:
+            result = subprocess.run(
+                ["scp", "-q", *flags, str(local_path.resolve()), f"{args[-1]}:{remote_path}"],
+                capture_output=True, text=True, errors="replace", timeout=1800,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("SSH 资源同步超时") from None
+        if result.returncode:
+            raise RuntimeError(f"SSH 资源同步失败 · {result.stderr[-600:]}")
+
 
 def _guarded(command, directory, timeout, settings):
     """Runs on the execution host, including when the SSH client only sees stdout."""
