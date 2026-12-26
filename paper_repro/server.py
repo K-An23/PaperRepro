@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from .campaign import CampaignRequest
 from .assets import AssetRequest
+from .research import Research, Start
 from .pdf_agent import GenerateRequest
 from .classifier import list_taxonomy
 from .orchestrator import PaperReproOrchestrator
@@ -71,7 +72,7 @@ class KBBatchIngestRequest(BaseModel):
 
 
 def create_app(workspace: Path | None = None) -> FastAPI:
-    app = FastAPI(title="PaperRepro API", version="0.4.1")
+    app = FastAPI(title="PaperRepro API", version="0.6.0")
 
     @app.middleware("http")
     async def same_origin(request, call_next):
@@ -93,6 +94,23 @@ def create_app(workspace: Path | None = None) -> FastAPI:
         return JSONResponse({"detail":str(exc)}, status_code=422)
 
     orch = PaperReproOrchestrator(workspace=workspace)
+    research = Research(orch)
+
+    @app.get("/api/research")
+    def reports():
+        return [dict(task_id=t.task_id,title=t.title,stage=t.stage.value,in_kb=t.in_kb,
+                     repo=t.repo_url,source=t.artifact.source_basis, bundle=t.artifact.source_dir,
+                     value=t.assessment.value_decision.value if t.assessment else "",
+                     report=research.view(t)) for t in orch.store.list_tasks()
+                if not t.is_demo and not t.title.startswith("[示例]")]
+
+    @app.post("/api/tasks/{task_id}/research")
+    def launch(task_id: str, req: Start):
+        return research.start(task_id, req)
+
+    @app.post("/api/tasks/{task_id}/pause")
+    def pause(task_id: str):
+        return research.pause(task_id)
     app.state.orchestrator = orch
 
     @app.get("/api/health")

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>PaperRepro · 自主论文复现与价值审计仪表盘</title>
-  <link rel="stylesheet" href="/static/styles.css?v=craft3" />
+  <link rel="stylesheet" href="/static/styles.css?v=research6" />
 </head>
 <body>
   <div class="app-shell">
@@ -36,10 +36,6 @@
         </button>
       </nav>
       <div class="topbar-actions">
-        <button class="btn btn-ghost" id="btn-load-demo" title="加载 3 篇示例复现案例以体验完整流程">
-          <svg class="ico" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-          载入示例
-        </button>
         <button class="btn btn-primary" id="btn-new-task">
           <svg class="ico" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
           新建论文复现
@@ -60,27 +56,27 @@
         </div>
         <div class="kpi-card">
           <div class="kpi-top">
-            <span class="kpi-label">超越 / 持平论文</span>
+            <span class="kpi-label">全部达标</span>
             <span class="kpi-icon green"><svg class="ico" viewBox="0 0 24 24"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg></span>
           </div>
           <strong class="kpi-value accent-green" id="kpi-matched">0</strong>
-          <span class="kpi-sub">严格统计口径对比</span>
+          <span class="kpi-sub">已完成全部原文对照</span>
         </div>
         <div class="kpi-card">
           <div class="kpi-top">
-            <span class="kpi-label">判定有价值（待入库）</span>
+            <span class="kpi-label">正在复现</span>
             <span class="kpi-icon cyan"><svg class="ico" viewBox="0 0 24 24"><path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z"/></svg></span>
           </div>
           <strong class="kpi-value accent-cyan" id="kpi-valuable">0</strong>
-          <span class="kpi-sub">需用户审核一键纳入</span>
+          <span class="kpi-sub">包含参数搜索与归因分析</span>
         </div>
         <div class="kpi-card">
           <div class="kpi-top">
-            <span class="kpi-label">已入库可复用资产</span>
+            <span class="kpi-label">已归档论文</span>
             <span class="kpi-icon indigo"><svg class="ico" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.3 7 12 12 20.7 7"/><line x1="12" y1="22" x2="12" y2="12"/></svg></span>
           </div>
           <strong class="kpi-value accent-indigo" id="kpi-inkb">0</strong>
-          <span class="kpi-sub">多维细粒度归类 · 零泛类</span>
+          <span class="kpi-sub">包含负结果与条件性结论</span>
         </div>
       </section>
 
@@ -89,15 +85,9 @@
         <div class="panel list-panel">
           <div class="panel-header" style="align-items:center;">
             <h2>论文复现列表</h2>
-            <div class="toolbar">
-              <label class="select-all-label" title="勾选已完成评估的复现任务">
-                <input type="checkbox" id="chk-select-all" /> 全选
-              </label>
-              <button class="btn btn-sm btn-primary" id="btn-batch-kb" disabled>批量纳入知识库 (<span id="selected-count">0</span>)</button>
-            </div>
           </div>
           <div id="task-list" class="task-list">
-            <div class="empty-state">暂无复现任务。点击右上角「新建论文复现」或「载入示例」开始。</div>
+            <div class="empty-state">暂无复现任务。点击右上角「新建论文复现」开始。</div>
           </div>
         </div>
 
@@ -181,20 +171,14 @@
           <label class="full">论文标题 * <input id="nt-title" class="input" placeholder="如 DoRA: Weight-Decomposed Low-Rank Adaptation" /></label>
           <label>arXiv ID (可选) <input id="nt-arxiv" class="input" placeholder="如 2402.09353" /></label>
           <label>关联源码仓库 <input id="nt-repo" class="input" placeholder="https://github.com/..." /></label>
-          <label>复现代码来源
-            <select id="nt-source-basis" class="input">
-              <option value="paper_from_scratch">按论文自行实现</option>
-              <option value="official_code">运行官方源码</option>
-              <option value="hybrid">参考或改写官方源码</option>
-            </select>
-          </label>
           <label>上传论文 PDF（仅存本地，生成时按页提取）
             <input type="file" class="input" id="nt-file" accept="application/pdf,.pdf"/>
           </label>
           <label>或直接填写本机 PDF 路径 <input id="nt-pdf" class="input" placeholder="D:/papers/xxx.pdf" /></label>
           <label class="full">任务概述 <textarea id="nt-overview" class="input" rows="2" placeholder="简述论文试图解决的问题与实验设定..."></textarea></label>
           <label class="full">核心 Insight / 方法主张 <textarea id="nt-insight" class="input" rows="2" placeholder="论文声称有效的核心组件或洞察..."></textarea></label>
-          <label>原论文预计显存需求 (GB) <input id="nt-vram" class="input" type="number" value="24" step="1" /></label>
+          <label>原论文预计显存需求 (GB) <input id="nt-vram" class="input" type="number" value="0" step="1" /></label>
+          <label>搜索强度<select class="input" id="intensity"><option>轻量</option><option selected>标准</option><option>深入</option></select></label>
           <label>原论文预计耗时 (小时) <input id="nt-hours" class="input" type="number" value="2" step="0.5" /></label>
           <label>执行目标环境
             <select id="nt-target" class="input">
@@ -207,12 +191,12 @@
       </div>
       <div class="modal-footer">
         <button class="btn btn-ghost" id="btn-cancel-modal">取消</button>
-        <button class="btn btn-primary" id="btn-submit-task">创建并立即探查算力</button>
+        <button class="btn btn-primary" id="btn-submit-task">发布复现任务</button>
       </div>
     </div>
   </div>
 
   <div id="toast" class="toast"></div>
-  <script src="/static/app.js?v=craft3"></script>
+  <script src="/static/app.js?v=research6"></script>
 </body>
 </html>

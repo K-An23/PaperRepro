@@ -74,7 +74,7 @@ def build_repro_steps_md(task: PaperTask) -> str:
         f"# 实验记录与重放步骤：{task.title}",
         "",
         f"- **任务 ID**：`{task.task_id}`",
-        f"- **声明来源（尚未核实）**：`{task.artifact.source_basis}`（若有源码以源码为准、论文为辅）",
+        f"- **实现方式**：`{task.artifact.source_basis}`",
         f"- **随机种子**：`{task.artifact.seeds}`",
         f"- **源码仓库**：{task.repo_url or '无官方源码，按论文方法独立复现'}",
         "",

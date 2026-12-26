@@ -1076,3 +1076,13 @@ select::-ms-expand {
 .panel-header > *, .toolbar { min-width: 0; max-width: 100%; }
 .code-tabs { flex-wrap: wrap; }
 #view-kb .input-select { width: auto; min-width: 185px; max-width: 260px; }
+.research-report { overflow-wrap:anywhere; line-height:1.7; }
+.research-report h3 { margin:24px 0 10px; }
+.research-report p { margin:8px 0; }
+.research-report code { white-space:pre-wrap; overflow-wrap:anywhere; }
+.research-report .toolbar { flex-wrap:wrap; gap:8px; }
+.research-report progress, .research-report textarea { width:100%; accent-color:#33765c; }
+.research-report table { width:100%; font-size:13px; }
+.research-report td { white-space:normal; vertical-align:top; }
+.research-report td:nth-child(2) { min-width:85px; }
+.research-report summary { cursor:pointer; }

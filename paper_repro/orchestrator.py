@@ -176,13 +176,13 @@ class PaperReproOrchestrator:
             task.logs.append("[KB] 旧记录已保留，暂停导出。请在评估后重新确认。")
 
     @exclusive
-    def generate_experiment(self, task_id, request):
+    def generate_experiment(self, task_id, request, *, reference_source=None):
         from .pdf_agent import generate
 
         task = self.store.load(task_id)
         if not task.pdf_path:
             raise ValueError("请先提供本地论文 PDF")
-        draft = generate(task.pdf_path, request, self.store.task_dir(task_id), task.asset_manifest)
+        draft = generate(task.pdf_path, request, self.store.task_dir(task_id), task.asset_manifest, reference_source=reference_source)
         task.draft = draft
         task.codex_review = None
         task.logs.append(f"[PDF] {draft['calls'][-1]['model']} 已生成待核对的实验代码，未执行。")
@@ -394,7 +394,7 @@ class PaperReproOrchestrator:
             self.store.save(task)
             raise PermissionError(task.error)
         task.resource_profile = fresh
-        if task.asset_manifest and (not expected or len(task.campaign["history"]) == 1):
+        if task.asset_manifest and (not expected or not task.campaign or len(task.campaign["history"]) == 1):
             self.prepare_assets(task_id)
             task = self.store.load(task_id)
             task.resource_profile = fresh
@@ -539,7 +539,7 @@ class PaperReproOrchestrator:
 
     @exclusive
     def ingest_to_kb(self, task_id: str, categories: list[str] | None = None) -> tuple[PaperTask, dict]:
-        """Explicit user action: add a single paper to the KB."""
+        """Add a single paper to the KB."""
         task = self.store.load(task_id)
         if task.stage != TaskStage.COMPLETED or task.assessment_version != 2 or not task.assessment:
             raise ValueError("请先完成本版评估再归档")
@@ -547,7 +547,7 @@ class PaperReproOrchestrator:
         task.in_kb = True
         task.kb_entry_id = entry.entry_id
         task.suggested_categories = entry.categories
-        task.logs.append(f"[KB] 用户已确认纳入知识库 (entry_id={entry.entry_id}, categories={entry.categories})")
+        task.logs.append(f"[KB] 已归档至知识库 (entry_id={entry.entry_id}, categories={entry.categories})")
         self.store.save(task)
         return task, entry.model_dump(mode="json")
 

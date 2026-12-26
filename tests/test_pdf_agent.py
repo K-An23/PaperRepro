@@ -179,3 +179,58 @@ def run_experiment(variant,seed,data_dir,device):
     assert out["metrics"][1]["repro_mean"] < 70
     assert not out["in_kb"] and not out["assessment"]["recommended_for_kb"]
     assert out["campaign"]["generation"]["pdf_sha256"] == draft["pdf_sha256"]
+
+def test_research_pause_resume_and_archive(tmp_path, monkeypatch):
+    import threading
+    import time
+    from paper_repro.schemas import ResourceProfile
+    from paper_repro import codex_cli
+
+    ready = threading.Event()
+    release = threading.Event()
+    calls = []
+    def respond(prompt, data, **kwargs):
+        calls.append(prompt)
+        if "experiments 数组" in prompt:
+            ready.set()
+            assert release.wait(10)
+            reply = dict(problem="分析分类性能", experiments=[
+                dict(title="分类", reference="第 1 页 90", pages=[1])])
+        elif "action" in prompt:
+            if data["experiment"]["trials"]:
+                reply = dict(action="finish", best=0, matched=False, conclusion="低于论文")
+            else:
+                reply = dict(action="run", parameters="原始设定")
+        elif "implement an experiment" in prompt:
+            reply = result()
+            reply["settings"]["profile"] = "custom"
+            reply["source"] = "def run_experiment(variant, seed, data_dir, device):\n    return 82 if variant == 'full' else 81"
+        else:
+            reply = dict(conclusion="存在小幅改善", evidence="三组测量", critique="证据有限", value="conditional")
+        return reply, dict(model="test")
+    monkeypatch.setattr(codex_cli, "request_json", respond)
+    monkeypatch.setattr("paper_repro.research.find_source",lambda *args: ("",[]))
+    monkeypatch.setattr("paper_repro.orchestrator.probe_local_resources",lambda: ResourceProfile(hostname="local"))
+    c = TestClient(create_app(tmp_path))
+    path = c.post("/api/uploads/pdf", content=pdf()).json()["pdf_path"]
+    key = c.post("/api/tasks", json=dict(title="queue",pdf_path=path,requirement=dict(min_gpus=0,estimated_vram_gb=0))).json()["task_id"]
+    base = "/api/tasks/" + key
+    def wait_for(state):
+        for _ in range(250):
+            job = c.get("/api/research").json()[0]["report"]
+            assert not job.get("error"), job.get("error")
+            if job["state"] == state:
+                return job
+            time.sleep(.1)
+        pytest.fail(str(job))
+    c.post(base+"/research",json={}).raise_for_status()
+    assert ready.wait(5)
+    c.post(base+"/pause").raise_for_status()
+    release.set()
+    wait_for("已暂停")
+    c.post(base+"/research", json=dict(feedback="继续核对")).raise_for_status()
+    job = wait_for("已完成")
+    assert job["items"][0]["status"] == "未达标"
+    assert job["items"][0]["count"] == 1
+    assert c.get(base).json()["in_kb"]
+    assert sum("experiments 数组" in p for p in calls) == 1
