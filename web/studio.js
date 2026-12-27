@@ -320,8 +320,15 @@ function dashboard(data) {
     esc(r.title) +
     "</b>" +
     badge(state(r)) +
-    "</div><p>" +
-    esc(r.error || (busy(r) ? r.phase : r.summary || r.phase)) +
+    "</div>" +
+    (r.venue || r.run_note
+      ? "<div class=cardMeta>" +
+        (r.venue ? '<span class="venueTag">' + esc(r.venue) + "</span>" : "") +
+        (r.run_note ? '<small class="runTag">批次 · ' + esc(r.run_note) + "</small>" : "") +
+        "</div>"
+      : "") +
+    "<p>" +
+    esc(r.error || (busy(r) ? r.phase : r.summary || r.overview || r.phase)) +
     "</p><div class=flex><small>" +
     esc(r.value || "待判断") +
     "</small>" +
@@ -387,15 +394,23 @@ function library(data) {
           checkbox(r) +
           "<span class=cap>报告 · 第 " +
           r.published +
-          " 版</span><small>" +
+          " 版</span>" +
+          (r.venue ? '<span class="venueTag">' + esc(r.venue) + "</span>" : "") +
+          "<small>" +
           fmt(r.ended) +
           '</small></div><button class=openBook data-key="' +
           esc(r.id) +
           '"><h2>' +
           esc(r.title) +
-          "</h2><p>" +
-          esc(r.summary) +
-          '</p><span class=chartLink>查看报告　›</span></button><div class="row bottom">' +
+          "</h2>" +
+          (r.run_note ? '<small class="runTag">实验批次 · ' + esc(r.run_note) + "</small>" : "") +
+          "<p>" +
+          esc(r.overview || r.summary) +
+          "</p>" +
+          (r.overview && r.summary && r.overview !== r.summary
+            ? '<small class="verdictNote">复现结论 · ' + esc(r.summary) + "</small>"
+            : "") +
+          '<span class=chartLink>查看报告　›</span></button><div class="row bottom"><div class="flex wrap">' +
           ["value", "folder"]
             .map(
               (key) =>
@@ -412,6 +427,16 @@ function library(data) {
                 "</select>",
             )
             .join("") +
+          "</div>" +
+          (r.has_pdf
+            ? '<a class="soft pdfBtn" target="_blank" rel="noopener noreferrer" href="' +
+              esc(r.pdf_url) +
+              '">打开 PDF ↗</a>'
+            : /^https:\/\/arxiv\.org\/abs\/[\d.v]+$/.test(r.external_url || "")
+              ? '<a class="soft pdfBtn" target="_blank" rel="noopener noreferrer" href="' +
+                esc(r.external_url) +
+                '">arXiv ↗</a>'
+              : "") +
           "</div></section>",
       )
       .join("") ||
@@ -459,8 +484,17 @@ async function loadDetail(seq) {
   $("meta").textContent =
     (revision ? "归档报告 · 第 " + revision + " 版" : "论文复现 · " + r.intensity + "搜索") +
     "　·　" +
-    (j.legacy ? "历史运行" : r.target.split("#")[0] || "自动选择算力");
+    (j.legacy ? "历史运行" : r.target.split("#")[0] || "自动选择算力") +
+    (j.run_note ? "　·　实验批次：" + j.run_note : "");
+  const pdfTopLink = r.has_pdf
+    ? '<a class="soft pdfBtn" target="_blank" rel="noopener noreferrer" href="' +
+      esc(r.pdf_url) +
+      '">打开原文 PDF' +
+      (j.pdf_pages ? "（" + Number(j.pdf_pages) + " 页）" : "") +
+      " ↗</a>"
+    : "";
   $("actions").innerHTML =
+    pdfTopLink +
     badge(state(r)) +
     (busy(r)
       ? btn("pause", r.stop ? "正在保存" : "暂停任务", "soft", !!r.stop)
@@ -471,8 +505,43 @@ async function loadDetail(seq) {
   const url = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/?$/.test(j.repo)
     ? '<a target="_blank" rel="noopener noreferrer" href="' + esc(j.repo) + '">' + esc(j.repo) + " ↗</a> "
     : "";
+  const arxivUrl = /^https:\/\/arxiv\.org\/abs\/[\d.v]+$/.test(j.external_url || "")
+    ? '<a target="_blank" rel="noopener noreferrer" href="' +
+      esc(j.external_url) +
+      '">arXiv:' +
+      esc(j.arxiv_id || "") +
+      " ↗</a> "
+    : "";
+  const pdfRowLink = r.has_pdf
+    ? '<a class="pdfPrimaryLink" target="_blank" rel="noopener noreferrer" href="' +
+      esc(r.pdf_url) +
+      '">点击打开原文 PDF' +
+      (j.pdf_pages ? "（共 " + Number(j.pdf_pages) + " 页）" : "") +
+      " ↗</a> "
+    : "";
   $("provenance").innerHTML =
-    "<div><b>源码来源与使用</b><span>" +
+    "<div><b>原文 PDF 与来源</b><span>" +
+    pdfRowLink +
+    arxivUrl +
+    esc(j.pdf_source || (r.has_pdf ? "工作台本地存档 PDF" : "未保存本地 PDF 原件")) +
+    "</span></div><div><b>发表会议 / 期刊</b><span>" +
+    '<span class="venueTag ' +
+    (j.venue_verified ? "verified" : "pending") +
+    '">' +
+    esc(j.venue || "待核验") +
+    "</span> " +
+    esc(j.venue_status || "待结合原文核验") +
+    (j.authors ? "　·　作者：" + esc(j.authors) : "") +
+    "</span></div><div><b>文献引用格式</b><span class=citeBlock><span class=citeText>" +
+    esc(j.citation || "解析完成后生成标准学术引用") +
+    "</span><span class=citeActions>" +
+    (j.citation ? btn("copyCite", "复制引用", "soft tiny") : "") +
+    (j.bibtex ? btn("copyBib", "复制 BibTeX", "soft tiny") : "") +
+    "</span>" +
+    (j.bibtex
+      ? "<details class=bibBox><summary>查看 BibTeX 条目</summary><pre>" + esc(j.bibtex) + "</pre></details>"
+      : "") +
+    "</span></div><div><b>源码来源与使用</b><span>" +
     url +
     esc(j.source || "尚未核验") +
     " " +
@@ -713,7 +782,23 @@ function openItem(i) {
     "</div><p><b>原文依据　</b>" +
     esc(x.reference) +
     "　" +
-    esc(x.pages?.length ? "PDF 第 " + x.pages.join("、") + " 页" : "") +
+    (x.pages?.length
+      ? current.has_pdf
+        ? "PDF " +
+          x.pages
+            .map(
+              (p) =>
+                '<a target="_blank" rel="noopener noreferrer" href="' +
+                esc(current.pdf_url) +
+                "#page=" +
+                Number(p) +
+                '">第 ' +
+                Number(p) +
+                " 页 ↗</a>",
+            )
+            .join("、")
+        : esc("PDF 第 " + x.pages.join("、") + " 页")
+      : "") +
     "</p><p>" +
     esc(x.verification) +
     "</p>" +
@@ -945,6 +1030,22 @@ document.addEventListener("click", async (e) => {
     }
     return;
   }
+  if (op === "copyCite" || op === "copyBib") {
+    const text = op === "copyCite" ? current?.body?.citation : current?.body?.bibtex;
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      document.body.append(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    }
+    toast(op === "copyCite" ? "已复制文献引用格式" : "已复制 BibTeX 引用条目");
+    return;
+  }
   if (op === "mobile") return $("side").classList.toggle("visible");
   if (op === "expandTitle") {
     $("title").classList.toggle("shortTitle");
@@ -1049,6 +1150,7 @@ $("newpaper").onsubmit = async (e) => {
     if (!file || file.size > 32 * 1024 ** 2) throw Error("请选择不超过 32 MB 的 PDF");
     const result = await api("jobs?intensity=" + encodeURIComponent($("effort").value), file, {
       "Idempotency-Key": token,
+      "X-Paper-Filename": encodeURIComponent(file.name),
     });
     $("newpaper").reset();
     $("pdf").onchange();

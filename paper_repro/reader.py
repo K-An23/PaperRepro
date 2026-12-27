@@ -20,7 +20,9 @@ def read(path):
         pages[str(i)] = text
     if total < 100:
         raise ValueError("文字不足，需要先进行 OCR")
-    return {"title": str((pdf.metadata and pdf.metadata.title) or "")[:200], "pages": pages}
+    meta_title = str((pdf.metadata and pdf.metadata.title) or "")[:240]
+    meta_author = str((pdf.metadata and pdf.metadata.author) or "")[:240]
+    return {"title": meta_title, "author": meta_author, "pages": pages}
 
 
 if __name__ == "__main__":

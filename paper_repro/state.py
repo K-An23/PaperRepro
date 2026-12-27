@@ -68,6 +68,17 @@ def atomic_write_text(path: Path, text: str) -> None:
         raise
 
 
+def _read_text(path: Path) -> str:
+    for delay in (0.005, 0.01, 0.02, 0.04, 0.08):
+        try:
+            return path.read_text(encoding="utf-8")
+        except PermissionError as exc:
+            if getattr(exc, "winerror", None) not in (5, 32, 33):
+                raise
+            time.sleep(delay)
+    return path.read_text(encoding="utf-8")
+
+
 class TaskStore:
     """Thread/process-safe atomic store for PaperTask records."""
 
@@ -99,7 +110,7 @@ class TaskStore:
         path = self.state_path(task_id)
         if not path.exists():
             raise FileNotFoundError(f"Task not found: {task_id}")
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(_read_text(path))
         return PaperTask.model_validate(data)
 
     def list_tasks(self) -> list[PaperTask]:
@@ -110,7 +121,7 @@ class TaskStore:
             state_file = entry / "STATE.json"
             if state_file.is_file():
                 try:
-                    tasks.append(PaperTask.model_validate(json.loads(state_file.read_text(encoding="utf-8"))))
+                    tasks.append(PaperTask.model_validate(json.loads(_read_text(state_file))))
                 except Exception:
                     continue
         tasks.sort(key=lambda t: t.updated_at, reverse=True)

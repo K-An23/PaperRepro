@@ -117,7 +117,23 @@ class Ledger:
             dest.close()
         tmp.replace(target)
 
-    def submit(self, digest, key, intensity):
+    def pdf_file(self, key):
+        with self.connect() as c:
+            r = first(c, "SELECT digest,title,body FROM jobs WHERE id=? AND deleted=''", (key,))
+        digest = r["digest"] or ""
+        if not digest:
+            raise FileNotFoundError("该记录尚未保存本地 PDF 原件")
+        path = self.root / "uploads" / (digest + ".pdf")
+        if not path.is_file():
+            raise FileNotFoundError("本地 PDF 文件不存在，请重新上传")
+        body = json.loads(r["body"] or "{}")
+        raw_name = body.get("source_filename") or (r["title"] or "paper") + ".pdf"
+        safe = re.sub(r'[\\/:*?"<>|\r\n]+', "_", Path(raw_name).name).strip(" ._") or "paper.pdf"
+        if not safe.lower().endswith(".pdf"):
+            safe += ".pdf"
+        return path, safe
+
+    def submit(self, digest, key, intensity, filename=""):
         with self.connect(True) as c:
             old = c.execute("SELECT id,digest,intensity FROM jobs WHERE request=?", (key,)).fetchone()
             if old:
@@ -127,10 +143,12 @@ class Ledger:
             target = first(c, "SELECT value FROM prefs WHERE key='target'")["value"]
             job = uid()
             now = time.time()
+            clean_name = Path(filename).name[:160] if filename else ""
+            initial_body = encode({"source_filename": clean_name}) if clean_name else "{}"
             c.execute(
-                """INSERT INTO jobs(id,request,digest,title,state,phase,intensity,target,updated,created)
-                         VALUES(?,?,?,'正在读取论文','排队中','等待后台接收',?,?,?,?)""",
-                (job, key, digest, intensity, target, now, now),
+                """INSERT INTO jobs(id,request,digest,title,state,phase,intensity,target,updated,created,body)
+                         VALUES(?,?,?,'正在读取论文','排队中','等待后台接收',?,?,?,?,?)""",
+                (job, key, digest, intensity, target, now, now, initial_body),
             )
             event(c, job, "new")
             return job
@@ -234,7 +252,26 @@ class Ledger:
                 if fresh and job.get("dispatch"):
                     raise ValueError("上次执行尚未确认，请先恢复并核实")
                 if fresh:
-                    job = {} if action == "restart" else {"baseline": r["published"]}
+                    preserved = {
+                        k: job[k]
+                        for k in (
+                            "source_filename",
+                            "run_note",
+                            "arxiv_id",
+                            "external_url",
+                            "pdf_source",
+                            "pdf_pages",
+                            "authors",
+                            "year",
+                            "venue",
+                            "venue_status",
+                            "venue_verified",
+                            "citation",
+                            "bibtex",
+                        )
+                        if k in job
+                    }
+                    job = preserved if action == "restart" else {**preserved, "baseline": r["published"]}
                 elif job.get("legacy"):
                     job = {"imported": job}
                     fresh = True
@@ -276,7 +313,7 @@ class Ledger:
                 filters.append("state=?")
                 args.append(status)
         if query:
-            filters.append("instr(lower(title||' '||summary),lower(?))>0")
+            filters.append("instr(lower(title||' '||summary||' '||body),lower(?))>0")
             args.append(query)
         where = " WHERE " + " AND ".join(filters)
         order = ("ended" if scope == "library" else "(state='已完成') ASC, updated") + (
@@ -284,14 +321,26 @@ class Ledger:
         )
         with self.connect() as c:
             c.execute("BEGIN")
-            cols = "id,eta,title,state,phase,done,total,summary,value,folder,version,ended,updated,stop,published,error,intensity,target"
-            rows = [
-                dict(r)
-                for r in c.execute(
-                    "SELECT " + cols + " FROM jobs" + where + " ORDER BY " + order + ",id LIMIT ? OFFSET ?",
-                    (*args, limit, offset),
+            cols = "id,digest,eta,title,state,phase,done,total,summary,value,folder,version,ended,updated,stop,published,error,intensity,target,body"
+            rows = []
+            for rec in c.execute(
+                "SELECT " + cols + " FROM jobs" + where + " ORDER BY " + order + ",id LIMIT ? OFFSET ?",
+                (*args, limit, offset),
+            ):
+                d = dict(rec)
+                digest = d.pop("digest", "") or ""
+                body = json.loads(d.pop("body", "{}") or "{}")
+                has_pdf = bool(digest and (self.root / "uploads" / (digest + ".pdf")).is_file())
+                d.update(
+                    has_pdf=has_pdf,
+                    pdf_url=f"/api/jobs/{d['id']}/pdf" if has_pdf else "",
+                    venue=body.get("venue", ""),
+                    venue_verified=bool(body.get("venue_verified")),
+                    run_note=body.get("run_note", ""),
+                    overview=body.get("problem", ""),
+                    external_url=body.get("external_url", ""),
                 )
-            ]
+                rows.append(d)
             return {
                 "rows": rows,
                 "total": c.execute("SELECT count(*) FROM jobs" + where, args).fetchone()[0],
@@ -317,6 +366,10 @@ class Ledger:
                 )
             ]
         r["body"] = json.loads(r["body"])
+        digest = r.get("digest") or ""
+        has_pdf = bool(digest and (self.root / "uploads" / (digest + ".pdf")).is_file())
+        r["has_pdf"] = has_pdf
+        r["pdf_url"] = f"/api/jobs/{key}/pdf" if has_pdf else ""
         for name in ("owner", "lease", "request", "digest"):
             r.pop(name, None)
         return r

@@ -3090,3 +3090,122 @@ tbody td.emptyMessage {
   padding: 24px;
   grid-column: 1/-1;
 }
+
+.cardMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 7px;
+}
+
+.venueTag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: #253453;
+  color: #c7d7ff;
+  box-shadow: inset 0 0 0 1px #475d8c;
+  max-width: 100%;
+}
+
+.venueTag.verified {
+  background: #193836;
+  color: #7ee3c6;
+  box-shadow: inset 0 0 0 1px #2f655f;
+}
+
+.venueTag.pending {
+  background: #352e24;
+  color: #ffd195;
+  box-shadow: inset 0 0 0 1px #66553c;
+}
+
+.runTag,
+.verdictNote {
+  display: block;
+  color: #9fb0cd;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.verdictNote {
+  padding-top: 4px;
+  color: #b7c8e8;
+}
+
+a.pdfBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  padding: 7px 12px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 550;
+  white-space: nowrap;
+  color: #d6e2ff;
+  background: #25324d;
+  box-shadow: inset 0 0 0 1px #4d6391;
+}
+
+a.pdfBtn:hover {
+  background: #33456b;
+  color: #fff;
+}
+
+.pdfPrimaryLink {
+  font-weight: 600;
+  margin-right: 8px;
+}
+
+.citeBlock {
+  display: grid;
+  gap: 6px;
+}
+
+.citeText {
+  color: #dce4f7;
+  user-select: all;
+}
+
+.citeActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+button.tiny {
+  padding: 3px 9px;
+  font-size: 12px;
+  border-radius: 7px;
+}
+
+.bibBox {
+  margin-top: 2px;
+}
+
+.bibBox summary {
+  color: var(--accent);
+  font-size: 12px;
+  user-select: none;
+}
+
+.bibBox pre {
+  margin-top: 6px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: #131824;
+  box-shadow: var(--ring);
+  font-size: 12px;
+  line-height: 1.55;
+  user-select: all;
+}
+
+#drawer a {
+  color: var(--accent);
+  text-underline-offset: 3px;
+}

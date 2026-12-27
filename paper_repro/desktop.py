@@ -18,11 +18,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
+from urllib.parse import unquote
+
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from .ledger import Ledger, aliases, encode, event, first, report_stats
+from .paper_meta import KNOWN_PAPERS_BY_DIGEST, enrich_job_metadata
 from .research import legacy
 from .state import TaskStore
 from .study import HIDDEN, LOCAL, probe
@@ -129,6 +132,19 @@ def import_history(db):
             dest = db.root / "uploads" / (sha + ".pdf")
             if not dest.exists():
                 dest.write_bytes(raw)
+        elif t.arxiv_id:
+            for known_sha, known_aid in KNOWN_PAPERS_BY_DIGEST.items():
+                if known_aid == t.arxiv_id and (db.root / "uploads" / (known_sha + ".pdf")).is_file():
+                    sha = known_sha
+                    break
+        pdf_file = (db.root / "uploads" / (sha + ".pdf")) if sha else None
+        enrich_job_metadata(
+            j,
+            raw_title=t.title,
+            arxiv_id=t.arxiv_id,
+            pdf_path=pdf_file if pdf_file and pdf_file.is_file() else None,
+            digest=sha,
+        )
         if not completed:
             value = ""
         elif not value:
@@ -140,7 +156,7 @@ def import_history(db):
                 (
                     t.task_id,
                     sha,
-                    t.title,
+                    j.get("title", t.title),
                     state,
                     now,
                     now,
@@ -159,6 +175,85 @@ def import_history(db):
                 c.execute("INSERT OR IGNORE INTO hosts(name) VALUES(?)", (t.ssh_config.host,))
     with db.connect(True) as c:
         c.execute("INSERT OR IGNORE INTO prefs VALUES('imported','1')")
+
+
+def sync_paper_metadata(db):
+    """Idempotently backfill formal paper title, Chinese overview, PDF link, venue, and citation."""
+    store = TaskStore(db.root)
+    tasks_by_id = {t.task_id: t for t in store.list_tasks()}
+    arxiv_to_sha = {
+        aid: sha
+        for sha, aid in KNOWN_PAPERS_BY_DIGEST.items()
+        if (db.root / "uploads" / (sha + ".pdf")).is_file()
+    }
+    with db.connect() as c:
+        rows = [dict(r) for r in c.execute("SELECT id,digest,title,body FROM jobs")]
+        report_rows = [dict(r) for r in c.execute("SELECT job,revision,body FROM reports")]
+    job_updates = []
+    meta_by_job = {}
+    for row in rows:
+        key = row["id"]
+        t = tasks_by_id.get(key)
+        sha = row["digest"] or ""
+        if not sha and t:
+            if t.pdf_path and Path(t.pdf_path).is_file():
+                raw = Path(t.pdf_path).read_bytes()
+                sha = hashlib.sha256(raw).hexdigest()
+                dest = db.root / "uploads" / (sha + ".pdf")
+                if not dest.exists():
+                    dest.write_bytes(raw)
+            elif t.arxiv_id in arxiv_to_sha:
+                sha = arxiv_to_sha[t.arxiv_id]
+        body = json.loads(row["body"] or "{}")
+        orig_body = encode(body)
+        pdf_file = (db.root / "uploads" / (sha + ".pdf")) if sha else None
+        raw_title = (t.title if t else "") or row["title"] or ""
+        if raw_title != "正在读取论文":
+            enrich_job_metadata(
+                body,
+                raw_title=raw_title,
+                arxiv_id=(t.arxiv_id if t else "") or body.get("arxiv_id", ""),
+                pdf_path=pdf_file if pdf_file and pdf_file.is_file() else None,
+                digest=sha,
+                uploaded_via_ui=not bool(body.get("legacy")),
+            )
+        new_title = body.get("title") or row["title"]
+        new_body = encode(body)
+        meta_by_job[key] = (t, sha, pdf_file, raw_title)
+        if sha != (row["digest"] or "") or new_title != row["title"] or new_body != orig_body:
+            job_updates.append((sha, new_title, new_body, key))
+
+    rep_updates = []
+    for rep in report_rows:
+        key = rep["job"]
+        t, sha, pdf_file, raw_title = meta_by_job.get(key, (tasks_by_id.get(key), "", None, ""))
+        rbody = json.loads(rep["body"] or "{}")
+        orig_rbody = encode(rbody)
+        enrich_job_metadata(
+            rbody,
+            raw_title=raw_title or rbody.get("title", ""),
+            arxiv_id=(t.arxiv_id if t else "") or rbody.get("arxiv_id", ""),
+            pdf_path=pdf_file if pdf_file and pdf_file.is_file() else None,
+            digest=sha,
+            uploaded_via_ui=not bool(rbody.get("legacy")),
+        )
+        new_rbody = encode(rbody)
+        if new_rbody != orig_rbody:
+            rep_updates.append((new_rbody, key, rep["revision"]))
+
+    if job_updates or rep_updates:
+        with db.connect(True) as c:
+            for sha, new_title, new_body, key in job_updates:
+                c.execute(
+                    "UPDATE jobs SET digest=?,title=?,body=?,version=version+1 WHERE id=?",
+                    (sha, new_title, new_body, key),
+                )
+            for new_rbody, key, rev in rep_updates:
+                c.execute(
+                    "UPDATE reports SET body=? WHERE job=? AND revision=?",
+                    (new_rbody, key, rev),
+                )
+            event(c, "", "metadata")
 
 
 def create_app(workspace=None, *, workers=2):
@@ -202,6 +297,7 @@ def create_app(workspace=None, *, workers=2):
     @asynccontextmanager
     async def lifespan(app):
         await asyncio.to_thread(import_history, db)
+        await asyncio.to_thread(sync_paper_metadata, db)
         await asyncio.to_thread(db.backup)
         with (db.root / "studio-worker.log").open("ab") as log:
             supervisor = asyncio.create_task(supervise(log))
@@ -245,12 +341,19 @@ def create_app(workspace=None, *, workers=2):
             if len(size) > 12 or not size.isascii() or not size.isdigit() or int(size) > limit:
                 return JSONResponse({"detail": "请求过大或缺少长度，PDF 上限 32 MB"}, 413)
         response = await call_next(request)
-        response.headers["Cache-Control"] = "no-store"
+        is_pdf = request.url.path.endswith("/pdf") and request.url.path.startswith("/api/jobs/")
+        response.headers["Cache-Control"] = "private, max-age=300" if is_pdf else "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'"
+            "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'self'; object-src 'self'; base-uri 'none'; form-action 'self'"
+            if is_pdf
+            else "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'"
         )
         return response
+
+    @app.exception_handler(FileNotFoundError)
+    async def missing_file(request, exc):
+        return JSONResponse({"detail": str(exc)[:240]}, 404)
 
     @app.exception_handler(ValueError)
     async def invalid(request, exc):
@@ -263,7 +366,7 @@ def create_app(workspace=None, *, workers=2):
     @app.get("/")
     def index():
         res = FileResponse(WEB / "studio.html")
-        res.set_cookie("paper_session", secret, httponly=True, samesite="strict")
+        res.set_cookie("paper_session", secret, httponly=True, samesite="lax")
         return res
 
     @app.get("/studio.js")
@@ -287,6 +390,8 @@ def create_app(workspace=None, *, workers=2):
         if not data.startswith(b"%PDF-") or b"%%EOF" not in data[-4096:]:
             raise HTTPException(400, "请选择完整 PDF 文档")
 
+        raw_name = unquote(request.headers.get("x-paper-filename", ""))[:180]
+
         def persist():
             sha = hashlib.sha256(data).hexdigest()
             target = db.root / "uploads" / (sha + ".pdf")
@@ -296,7 +401,7 @@ def create_app(workspace=None, *, workers=2):
                     temp.flush()
                     os.fsync(temp.fileno())
                 Path(temp.name).replace(target)
-            return {"id": db.submit(sha, key, intensity)}
+            return {"id": db.submit(sha, key, intensity, raw_name)}
 
         return await asyncio.to_thread(persist)
 
@@ -311,6 +416,16 @@ def create_app(workspace=None, *, workers=2):
         asc: bool = False,
     ):
         return db.listing(scope, query, status, folder, days, offset, 50, asc)
+
+    @app.get("/api/jobs/{key}/pdf")
+    def job_pdf(key: str):
+        path, name = db.pdf_file(key)
+        return FileResponse(
+            path,
+            media_type="application/pdf",
+            filename=name,
+            content_disposition_type="inline",
+        )
 
     @app.get("/api/jobs/{key}")
     def detail(key: str, revision: int = 0):
