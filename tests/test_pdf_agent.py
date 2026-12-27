@@ -9,7 +9,7 @@ from paper_repro import pdf_agent as agent
 from paper_repro.server import create_legacy_app as create_app
 
 
-def pdf():
+def pdf(header=()):
     out = BytesIO()
     writer = PdfWriter()
     page = writer.add_blank_page(500, 500)
@@ -25,7 +25,7 @@ def pdf():
     )
     stream = DecodedStreamObject()
     stream.set_data(
-        b"BT /F1 9 Tf 10 420 Td (" + b"MNIST training accuracy baseline 81 main 90. " * 4 + b") Tj ET"
+        b"BT /F1 9 Tf 10 420 Td " + b"".join(b"("+line+b") Tj 0 -15 Td " for line in header) + b"(" + b"MNIST training accuracy baseline 81 main 90. " * 4 + b") Tj ET"
     )
     page[NameObject("/Contents")] = stream
     writer.write(out)

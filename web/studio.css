@@ -2382,6 +2382,7 @@ td:nth-child(3),
   }
 
   .overview:before {
+    pointer-events: none;
     content: "";
     position: absolute;
     z-index: -1;
@@ -3208,4 +3209,30 @@ button.tiny {
 #drawer a {
   color: var(--accent);
   text-underline-offset: 3px;
+}
+
+#provenance .sourceLinks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#provenance :is(.sourceLinks a, .citeBlock, .citeText, .bibBox, .bibBox pre) {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+#provenance .bibBox pre {
+  white-space: pre-wrap;
+}
+#provenance .sourceLinks a {
+  text-underline-offset: 3px;
+}
+#provenance .venueTag {
+  white-space: normal;
+}
+#provenance .citeActions {
+  align-items: center;
 }

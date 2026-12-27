@@ -25,6 +25,14 @@ const badge = (s) => '<span class="pill" data-stage="' + esc(s) + '"><i></i>' + 
 const bar = (p) => '<div class=bar><i style="width:' + Math.min(100, Math.max(0, p)) + '%"></i></div>';
 const id = (r) => r.id || r.name;
 const label = (r) => r.title || r.name;
+const runLabel = (note) =>
+  String(note || "")
+    .replace("AtP* · AtP approximation diagnostic", "AtP 近似误差分析")
+    .replace("new prompt wording", "更换提示词表述")
+    .replace("Activation patching metrics", "激活修补指标")
+    .replace("EAP and EAP-IG edge ranking", "EAP 与 EAP-IG 的边排序")
+    .replace("official IOI", "原版 IOI 数据")
+    .replace("Real GPU Test", "显卡测试");
 const state = (r) => (r.stop ? "正在保存" : r.state);
 const dialog = $("modal"),
   drawer = $("drawer");
@@ -324,7 +332,7 @@ function dashboard(data) {
     (r.venue || r.run_note
       ? "<div class=cardMeta>" +
         (r.venue ? '<span class="venueTag">' + esc(r.venue) + "</span>" : "") +
-        (r.run_note ? '<small class="runTag">批次 · ' + esc(r.run_note) + "</small>" : "") +
+        (r.run_note ? '<small class="runTag">批次 · ' + esc(runLabel(r.run_note)) + "</small>" : "") +
         "</div>"
       : "") +
     "<p>" +
@@ -403,7 +411,7 @@ function library(data) {
           '"><h2>' +
           esc(r.title) +
           "</h2>" +
-          (r.run_note ? '<small class="runTag">实验批次 · ' + esc(r.run_note) + "</small>" : "") +
+          (r.run_note ? '<small class="runTag">实验批次 · ' + esc(runLabel(r.run_note)) + "</small>" : "") +
           "<p>" +
           esc(r.overview || r.summary) +
           "</p>" +
@@ -477,7 +485,7 @@ async function loadDetail(seq) {
   $("main").hidden = false;
   $("noPaper").hidden = true;
   $("mobile").textContent = "切换论文 · " + r.title + "　⌄";
-  $("title").textContent = r.title;
+  $("title").textContent = j.title || r.title;
   $("title").classList.add("shortTitle");
   $("expandTitle").hidden = $("title").scrollHeight <= $("title").clientHeight + 1;
   $("expandTitle").textContent = "展开完整标题";
@@ -485,7 +493,7 @@ async function loadDetail(seq) {
     (revision ? "归档报告 · 第 " + revision + " 版" : "论文复现 · " + r.intensity + "搜索") +
     "　·　" +
     (j.legacy ? "历史运行" : r.target.split("#")[0] || "自动选择算力") +
-    (j.run_note ? "　·　实验批次：" + j.run_note : "");
+    (j.run_note ? "　·　实验批次：" + runLabel(j.run_note) : "");
   const pdfTopLink = r.has_pdf
     ? '<a class="soft pdfBtn" target="_blank" rel="noopener noreferrer" href="' +
       esc(r.pdf_url) +
@@ -501,45 +509,57 @@ async function loadDetail(seq) {
       : r.can_resume
         ? btn("resume", r.state === "已完成" ? "继续优化" : "恢复任务", "primary")
         : btn("create", "缺少原文，重新上传"));
-  $("problem").textContent = j.problem || r.phase;
+  $("problem").textContent = j.problem || (busy(r) ? r.phase : "尚无可核实的中文概述");
   const url = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/?$/.test(j.repo)
     ? '<a target="_blank" rel="noopener noreferrer" href="' + esc(j.repo) + '">' + esc(j.repo) + " ↗</a> "
     : "";
-  const arxivUrl = /^https:\/\/arxiv\.org\/abs\/[\d.v]+$/.test(j.external_url || "")
-    ? '<a target="_blank" rel="noopener noreferrer" href="' +
-      esc(j.external_url) +
-      '">arXiv:' +
-      esc(j.arxiv_id || "") +
-      " ↗</a> "
+  const externalLink = (href, text) =>
+    '<a target="_blank" rel="noopener noreferrer" href="' + esc(href) + '">' + esc(text) + " ↗</a>";
+  const arxivUrl = /^https:\/\/arxiv\.org\/abs\/\d{4}\.\d{4,5}(v\d+)?$/.test(j.external_url || "")
+    ? externalLink(j.external_url, "arXiv:" + j.arxiv_id + (j.arxiv_version || ""))
     : "";
-  const pdfRowLink = r.has_pdf
-    ? '<a class="pdfPrimaryLink" target="_blank" rel="noopener noreferrer" href="' +
-      esc(r.pdf_url) +
-      '">点击打开原文 PDF' +
-      (j.pdf_pages ? "（共 " + Number(j.pdf_pages) + " 页）" : "") +
-      " ↗</a> "
+  const verified =
+    j.venue_verified &&
+    /^https:\/\/(?:proceedings\.iclr\.cc|proceedings\.mlr\.press|openreview\.net|dblp\.org|doi\.org)\//.test(
+      j.publication_url || "",
+    );
+  const sourceLink = verified
+    ? externalLink(j.publication_url, j.publication_kind === "journal" ? "期刊记录" : "会议记录")
     : "";
+  const citationLabel =
+    !j.citation || j.citation_complete
+      ? "文献引用"
+      : j.publication_kind === "synthetic"
+        ? "测试稿引用"
+        : "引用草稿";
+  const sourceText = r.has_pdf ? j.pdf_source || "本机上传" : "本地原件缺失";
+  const showBib = !changed && $("provenance").querySelector(".bibBox")?.open;
   $("provenance").innerHTML =
-    "<div><b>原文 PDF 与来源</b><span>" +
-    pdfRowLink +
+    "<div><b>原文来源</b><span class=sourceLinks>" +
+    esc(sourceText) +
     arxivUrl +
-    esc(j.pdf_source || (r.has_pdf ? "工作台本地存档 PDF" : "未保存本地 PDF 原件")) +
-    "</span></div><div><b>发表会议 / 期刊</b><span>" +
+    "</span></div><div><b>会议或期刊</b><span class=sourceLinks>" +
     '<span class="venueTag ' +
     (j.venue_verified ? "verified" : "pending") +
     '">' +
     esc(j.venue || "待核验") +
-    "</span> " +
-    esc(j.venue_status || "待结合原文核验") +
-    (j.authors ? "　·　作者：" + esc(j.authors) : "") +
-    "</span></div><div><b>文献引用格式</b><span class=citeBlock><span class=citeText>" +
-    esc(j.citation || "解析完成后生成标准学术引用") +
+    "</span>" +
+    sourceLink +
+    esc(j.venue_status || "正在核对原文") +
+    "</span></div><div><b>" +
+    citationLabel +
+    "</b><span class=citeBlock><span class=citeText>" +
+    esc(j.citation || "解析完成后生成引用") +
     "</span><span class=citeActions>" +
     (j.citation ? btn("copyCite", "复制引用", "soft tiny") : "") +
     (j.bibtex ? btn("copyBib", "复制 BibTeX", "soft tiny") : "") +
     "</span>" +
     (j.bibtex
-      ? "<details class=bibBox><summary>查看 BibTeX 条目</summary><pre>" + esc(j.bibtex) + "</pre></details>"
+      ? "<details class=bibBox " +
+        (showBib ? "open" : "") +
+        "><summary>查看 BibTeX 条目</summary><pre>" +
+        esc(j.bibtex) +
+        "</pre></details>"
       : "") +
     "</span></div><div><b>源码来源与使用</b><span>" +
     url +
@@ -1040,8 +1060,13 @@ document.addEventListener("click", async (e) => {
       ta.value = text;
       document.body.append(ta);
       ta.select();
-      document.execCommand("copy");
-      ta.remove();
+      let copied = false;
+      try {
+        copied = document.execCommand("copy");
+      } finally {
+        ta.remove();
+      }
+      if (!copied) return toast("复制受限，请选中引用文本手动复制");
     }
     toast(op === "copyCite" ? "已复制文献引用格式" : "已复制 BibTeX 引用条目");
     return;

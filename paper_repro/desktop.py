@@ -17,7 +17,6 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
-
 from urllib.parse import unquote
 
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -208,7 +207,7 @@ def sync_paper_metadata(db):
         orig_body = encode(body)
         pdf_file = (db.root / "uploads" / (sha + ".pdf")) if sha else None
         raw_title = (t.title if t else "") or row["title"] or ""
-        if raw_title != "正在读取论文":
+        if raw_title != "正在读取论文" and (body.get("legacy") or "items" in body or body.get("pdf_pages")):
             enrich_job_metadata(
                 body,
                 raw_title=raw_title,
@@ -297,8 +296,8 @@ def create_app(workspace=None, *, workers=2):
     @asynccontextmanager
     async def lifespan(app):
         await asyncio.to_thread(import_history, db)
-        await asyncio.to_thread(sync_paper_metadata, db)
         await asyncio.to_thread(db.backup)
+        await asyncio.to_thread(sync_paper_metadata, db)
         with (db.root / "studio-worker.log").open("ab") as log:
             supervisor = asyncio.create_task(supervise(log))
             try:
@@ -313,7 +312,7 @@ def create_app(workspace=None, *, workers=2):
                     await asyncio.to_thread(p.wait, timeout=8)
                 pool.shutdown(wait=False, cancel_futures=True)
 
-    app = FastAPI(title="PaperRepro API", version="0.7.0", docs_url=None, redoc_url=None, lifespan=lifespan)
+    app = FastAPI(title="PaperRepro API", version="0.7.1", docs_url=None, redoc_url=None, lifespan=lifespan)
     app.state.db = db
 
     @app.middleware("http")
@@ -326,7 +325,14 @@ def create_app(workspace=None, *, workers=2):
             or request.headers.get("sec-fetch-site", "none") not in ("none", "same-origin")
         ):
             return JSONResponse({"detail": "拒绝非本机或跨站请求"}, 403)
-        if request.url.path not in ("/", "/api/health", "/openapi.json", "/studio.js", "/studio.css"):
+        if request.url.path not in (
+            "/",
+            "/api/health",
+            "/openapi.json",
+            "/favicon.ico",
+            "/studio.js",
+            "/studio.css",
+        ):
             if not secrets.compare_digest(
                 request.cookies.get("paper_session", "").encode(), secret.encode()
             ):
@@ -342,7 +348,7 @@ def create_app(workspace=None, *, workers=2):
                 return JSONResponse({"detail": "请求过大或缺少长度，PDF 上限 32 MB"}, 413)
         response = await call_next(request)
         is_pdf = request.url.path.endswith("/pdf") and request.url.path.startswith("/api/jobs/")
-        response.headers["Cache-Control"] = "private, max-age=300" if is_pdf else "no-store"
+        response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'self'; object-src 'self'; base-uri 'none'; form-action 'self'"
@@ -366,8 +372,12 @@ def create_app(workspace=None, *, workers=2):
     @app.get("/")
     def index():
         res = FileResponse(WEB / "studio.html")
-        res.set_cookie("paper_session", secret, httponly=True, samesite="lax")
+        res.set_cookie("paper_session", secret, httponly=True, samesite="strict")
         return res
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    def icon():
+        return FileResponse(WEB.parent / "windows" / "PaperRepro.ico", media_type="image/x-icon")
 
     @app.get("/studio.js")
     def js():
@@ -379,7 +389,7 @@ def create_app(workspace=None, *, workers=2):
 
     @app.get("/api/health")
     def health():
-        return {"status": "ok", "version": "0.7.0", "workers": sum(p.poll() is None for p in children)}
+        return {"status": "ok", "version": "0.7.1", "workers": sum(p.poll() is None for p in children)}
 
     @app.post("/api/jobs", status_code=202)
     async def submit(request: Request, intensity: Intensity = "标准"):
@@ -395,7 +405,11 @@ def create_app(workspace=None, *, workers=2):
         def persist():
             sha = hashlib.sha256(data).hexdigest()
             target = db.root / "uploads" / (sha + ".pdf")
-            if not target.exists():
+            if (
+                not target.is_file()
+                or target.is_symlink()
+                or hashlib.sha256(target.read_bytes()).hexdigest() != sha
+            ):
                 with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as temp:
                     temp.write(data)
                     temp.flush()

@@ -20,7 +20,13 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from . import assets, codex_cli, pdf_agent
 from .campaign import Plan
 from .ledger import Ledger, aliases, encode, uid
-from .paper_meta import enrich_job_metadata, extract_title_from_first_page, is_chinese_overview
+from .paper_meta import (
+    enrich_job_metadata,
+    extract_title_from_first_page,
+    is_chinese_overview,
+    lookup_dblp,
+    resolve_publication,
+)
 from .research import find_source
 from .schemas import MetricRecord, PaperTask, SSHConfig
 from .ssh_runner import SSHRunner
@@ -32,14 +38,11 @@ LOCAL = "本机"
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 PROFILES = "轻量先看最敏感参数，标准先粗搜再局部细搜，深入研究参数交互和多区间。无新增信息或达标且无新问题立即结束，不按耗时终止。"
 PROMPT = """用中文设计复现实验。准确按字段和类型返回 JSON 对象，不要将 plan 或 experiments 等额外层包在外面。
-结构示意 {"title":"论文正式标题","problem":"中文研究概述...","authors":"作者列表","year":"2024","venue":"COLM 2024","venue_status":"PDF 首页标注 Published as a conference paper at COLM 2024","arxiv_id":"2403.17806","citation":"标准学术文献引用","bibtex":"@inproceedings{...}","repo":"","repo_reason":"...","items":[{"title":"...","kind":"主实验","pages":[1],"reference":"原文位置与数值","parameters":"原文设定","mode":"numeric","assets":false,"vram":0,"rules":[{"samples":整数,"seeds":[0],"k":数值,"axis":"干预强度","label":"表达式","prediction":"表达式","metric":"accuracy","target":数值}]}]}。
+结构示意 {"title":"论文正式标题","problem":"中文研究概述...","authors":"作者列表","year":"2024","repo":"","repo_reason":"...","items":[{"title":"...","kind":"主实验","pages":[1],"reference":"原文位置与数值","parameters":"原文设定","mode":"numeric","assets":false,"vram":0,"rules":[{"samples":整数,"seeds":[0],"k":数值,"axis":"干预强度","label":"表达式","prediction":"表达式","metric":"accuracy","target":数值}]}]}。
 具体字段如下：
 title 必须为原论文完整正式标题（复现论文的题目即为论文标题，保持原题，禁止添加实验备注），
 problem 必须为 2–4 句简体中文研究概述（概括论文解决的问题、核心方法与实验目标，禁止直接粘贴英文摘要或页眉），
-authors 论文作者列表，year 发表或公开年份，
-venue 发表会议或期刊简称（如 ICLR 2024、COLM 2024、ICML 2024；若原文仅为预印本、审稿稿或无可靠会议/期刊录用依据，必须填 "arXiv 预印本" 或 "未在原文标注会议或期刊"，严禁猜测编造），
-venue_status 会议或期刊的原文核验依据说明（中文），arxiv_id 原文标注的 arXiv 编号（无则空字符串），
-citation 标准学术文献引用格式字符串，bibtex 标准 BibTeX 引用条目，
+authors 按原文顺序用英文逗号分隔完整作者姓名，year 发表或公开年份，未注明填空字符串。仅从原文首页提取，禁止引用参考文献中的作者。
 repo 从候选中仅选作者仓库 URL 或空字符串，repo_reason 简要依据，
 items 数组，每项 title、kind(引言现象/主实验/消融实验/附录验证/机制分析)、reference(页码、图表和原文数值/定性参照)、
 pages(物理页码整数数组)、parameters(完整原文条件)、assets(是否依赖外部模型或数据)、vram(需多少GiB，CPU为0)、
@@ -86,11 +89,6 @@ class Inventory(BaseModel):
     problem: str = Field(min_length=1, max_length=4000)
     authors: str = Field(default="", max_length=600)
     year: str = Field(default="", max_length=32)
-    venue: str = Field(default="", max_length=160)
-    venue_status: str = Field(default="", max_length=400)
-    arxiv_id: str = Field(default="", max_length=64)
-    citation: str = Field(default="", max_length=1200)
-    bibtex: str = Field(default="", max_length=2400)
     repo: str | None = ""
     repo_reason: str = ""
     items: list[Item] = Field(min_length=1, max_length=150)
@@ -99,9 +97,13 @@ class Inventory(BaseModel):
     @classmethod
     def check_chinese_problem(cls, v: str) -> str:
         s = v.strip()
-        if s != "test" and not is_chinese_overview(s):
+        if not is_chinese_overview(s):
             raise ValueError("problem 概述必须使用简体中文撰写（至少 12 个汉字），不得直接输出英文原文")
         return s
+
+
+class Section(Inventory):
+    items: list[Item] = Field(max_length=150)
 
 
 class Findings(BaseModel):
@@ -287,9 +289,8 @@ class Study:
             self.task.title = j["title"]
             return
         first_text = next((t for t in self.pages.values() if t.strip()), "")
-        self.task.title = (
-            extract_title_from_first_page(first_text, paper.get("title", ""))
-            or (first_text.splitlines()[0][:160] if first_text else "未命名论文")
+        self.task.title = extract_title_from_first_page(first_text, paper.get("title", "")) or (
+            first_text.splitlines()[0][:160] if first_text else "未命名论文"
         )
         j["title"] = self.task.title
         j["blank"] = [k for k, v in self.pages.items() if not v.strip()]
@@ -301,6 +302,7 @@ class Study:
             pdf_meta=pdf_meta,
             uploaded_via_ui=True,
         )
+        self.task.title = j["title"]
         self.save("查找论文 GitHub 仓库")
         if not self.pages or len(j["blank"]) == len(self.pages):
             raise ValueError("未提取到文字，请先 OCR")
@@ -322,15 +324,20 @@ class Study:
                 PROMPT
                 + PROFILES
                 + "若有历史结果，请根据意见设计需要补充的试验，保留其他试验的原始标题，不要重做无关步骤。"
-                + ("仅提取当前页段，若无任何实验返回空 items。" if len(batches) > 1 else ""),
+                + (
+                    "仅提取当前页段，若无任何实验返回空 items，仍需返回标题、中文概述。"
+                    if len(batches) > 1
+                    else ""
+                ),
                 {
                     "pages": pages,
+                    "title_page": self.pages.get(1, "")[:2800],
                     "candidates": links,
                     "intensity": j["intensity"],
                     "feedback": j["feedback"],
                     "previous": [compact(x) for x in prior.get("items", [])],
                 },
-                Inventory if len(batches) == 1 else None,
+                Inventory if len(batches) == 1 else Section,
             )
             if plan.get("items"):
                 plan = Inventory.model_validate(plan).model_dump()
@@ -375,7 +382,7 @@ class Study:
                         nxt["previous"] = x.get("trials", [])
         j.pop("plans", None)
         j.pop("imported", None)
-        for field in ("authors", "year", "venue", "venue_status", "arxiv_id", "citation", "bibtex"):
+        for field in ("authors", "year"):
             if plan.get(field):
                 j[field] = plan[field]
         j.update(title=plan["title"], problem=plan["problem"], repo=repo, source=source, items=items)
@@ -387,6 +394,15 @@ class Study:
             pdf_meta=pdf_meta,
             uploaded_via_ui=True,
         )
+        if not j.get("publication_url") and j["publication_kind"] not in ("synthetic", "review"):
+            record = resolve_publication(self.pages.get(1, ""), j["title"])
+            if not record and j["publication_kind"] == "preprint":
+                record = lookup_dblp(j["title"], self.pages.get(1, ""))
+            if record:
+                j["publication"] = record
+                enrich_job_metadata(
+                    j, pages=self.pages, pdf_meta=pdf_meta, digest=self.row["digest"], uploaded_via_ui=True
+                )
         self.task.title = j["title"]
         self.save("已核验实验清单")
 

@@ -1,5 +1,6 @@
 """Durable desktop queue. All changes and their notifications share one transaction."""
 
+import hashlib
 import json
 import re
 import sqlite3
@@ -121,11 +122,17 @@ class Ledger:
         with self.connect() as c:
             r = first(c, "SELECT digest,title,body FROM jobs WHERE id=? AND deleted=''", (key,))
         digest = r["digest"] or ""
-        if not digest:
+        if not re.fullmatch(r"[a-f0-9]{64}", digest):
             raise FileNotFoundError("该记录尚未保存本地 PDF 原件")
         path = self.root / "uploads" / (digest + ".pdf")
-        if not path.is_file():
+        if not path.is_file() or path.is_symlink():
             raise FileNotFoundError("本地 PDF 文件不存在，请重新上传")
+        with path.open("rb") as stream:
+            h = hashlib.sha256()
+            for part in iter(lambda: stream.read(1048576), b""):
+                h.update(part)
+            if h.hexdigest() != digest:
+                raise ValueError("PDF 与任务保存的原件校验值不一致，无法打开")
         body = json.loads(r["body"] or "{}")
         raw_name = body.get("source_filename") or (r["title"] or "paper") + ".pdf"
         safe = re.sub(r'[\\/:*?"<>|\r\n]+', "_", Path(raw_name).name).strip(" ._") or "paper.pdf"
@@ -256,6 +263,14 @@ class Ledger:
                         k: job[k]
                         for k in (
                             "source_filename",
+                            "title",
+                            "problem",
+                            "publication",
+                            "publication_url",
+                            "publication_kind",
+                            "imported_from_archive",
+                            "arxiv_version",
+                            "citation_complete",
                             "run_note",
                             "arxiv_id",
                             "external_url",
@@ -273,7 +288,11 @@ class Ledger:
                     }
                     job = preserved if action == "restart" else {**preserved, "baseline": r["published"]}
                 elif job.get("legacy"):
-                    job = {"imported": job}
+                    job = {
+                        "imported": job,
+                        "imported_from_archive": True,
+                        "run_note": job.get("run_note", ""),
+                    }
                     fresh = True
                 c.execute(
                     """UPDATE jobs SET generation=generation+?,state='排队中',feedback=?,
@@ -313,7 +332,11 @@ class Ledger:
                 filters.append("state=?")
                 args.append(status)
         if query:
-            filters.append("instr(lower(title||' '||summary||' '||body),lower(?))>0")
+            fields = ("venue", "authors", "run_note", "arxiv_id", "problem", "source_filename")
+            search = "||' '||".join(
+                ["title", "summary"] + [f"coalesce(json_extract(body,'$.{field}'),'')" for field in fields]
+            )
+            filters.append(f"instr(lower({search}),lower(?))>0")
             args.append(query)
         where = " WHERE " + " AND ".join(filters)
         order = ("ended" if scope == "library" else "(state='已完成') ASC, updated") + (
@@ -321,7 +344,8 @@ class Ledger:
         )
         with self.connect() as c:
             c.execute("BEGIN")
-            cols = "id,digest,eta,title,state,phase,done,total,summary,value,folder,version,ended,updated,stop,published,error,intensity,target,body"
+            cols = "id,digest,eta,title,state,phase,done,total,summary,value,folder,version,ended,updated,stop,published,error,intensity,target"
+            cols += ",json_extract(body,'$.venue','$.venue_verified','$.run_note','$.problem','$.external_url') AS metadata"
             rows = []
             for rec in c.execute(
                 "SELECT " + cols + " FROM jobs" + where + " ORDER BY " + order + ",id LIMIT ? OFFSET ?",
@@ -329,16 +353,16 @@ class Ledger:
             ):
                 d = dict(rec)
                 digest = d.pop("digest", "") or ""
-                body = json.loads(d.pop("body", "{}") or "{}")
+                venue, verified, note, overview, url = json.loads(d.pop("metadata"))
                 has_pdf = bool(digest and (self.root / "uploads" / (digest + ".pdf")).is_file())
                 d.update(
                     has_pdf=has_pdf,
                     pdf_url=f"/api/jobs/{d['id']}/pdf" if has_pdf else "",
-                    venue=body.get("venue", ""),
-                    venue_verified=bool(body.get("venue_verified")),
-                    run_note=body.get("run_note", ""),
-                    overview=body.get("problem", ""),
-                    external_url=body.get("external_url", ""),
+                    venue=venue or "",
+                    venue_verified=bool(verified),
+                    run_note=note or "",
+                    overview=overview or "",
+                    external_url=url or "",
                 )
                 rows.append(d)
             return {

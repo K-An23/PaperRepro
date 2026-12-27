@@ -26,6 +26,7 @@ def test_session_and_routes(tmp_path):
     app = create_app(tmp_path, workers=0)
     with TestClient(app, base_url=BASE) as c:
         assert c.get("/api/jobs").status_code == 401
+        assert c.get("/favicon.ico").headers["content-type"] == "image/x-icon"
         assert c.get("/", headers={"host": "invalid.example"}).status_code == 403
         assert c.get("/").status_code == 200
         assert c.post("/api/jobs", content=pdf()).status_code == 403
@@ -136,7 +137,7 @@ def test_pipeline(db, monkeypatch):
     }
     plan = {
         "title": "test",
-        "problem": "test",
+        "problem": "本实验根据预测标签对照真实分类计算准确率。",
         "items": [
             {
                 "title": "main",
@@ -310,13 +311,25 @@ def test_pdf_route_chinese_overview_retry_and_metadata_sync(tmp_path, monkeypatc
     from urllib.parse import quote
 
     from paper_repro.desktop import sync_paper_metadata
-    from paper_repro.paper_meta import detect_venue_from_pages, extract_title_from_first_page, is_chinese_overview
+    from paper_repro.paper_meta import (
+        detect_venue_from_pages,
+        extract_title_from_first_page,
+        is_chinese_overview,
+    )
     from paper_repro.schemas import PaperTask, TaskStage
     from paper_repro.state import TaskStore
 
     # 1. Verify PDF route, filename header, and viewer-compatible CSP
     app = create_app(tmp_path, workers=0)
-    raw = pdf()
+    raw = pdf(
+        (
+            b"Published as a conference paper at COLM 2024",
+            b"Have Faith in Faithfulness: Going Beyond Circuit Overlap When Finding Model Mechanisms",
+            b"Michael Hanna, Sandro Pezzelle, Yonatan Belinkov",
+            b"Abstract",
+            b"arXiv:2403.17806v2 [cs.LG]",
+        )
+    )
     with TestClient(app, base_url=BASE) as c:
         assert c.get("/api/jobs/nonexistent/pdf").status_code == 401
         c.get("/")
@@ -388,7 +401,10 @@ def test_pdf_route_chinese_overview_retry_and_metadata_sync(tmp_path, monkeypatc
     assert len(attempts) == 2 and "中文" in attempts[1]
     finished = storage.detail(key)
     assert finished["state"] == "已完成"
-    assert finished["title"] == "Have Faith in Faithfulness: Going Beyond Circuit Overlap When Finding Model Mechanisms"
+    assert (
+        finished["title"]
+        == "Have Faith in Faithfulness: Going Beyond Circuit Overlap When Finding Model Mechanisms"
+    )
     assert is_chinese_overview(finished["body"]["problem"])
     assert finished["body"]["venue"] == "COLM 2024"
     assert "COLM 2024" in finished["body"]["citation"]
@@ -397,6 +413,13 @@ def test_pdf_route_chinese_overview_retry_and_metadata_sync(tmp_path, monkeypatc
     # 3. Verify historical multi-run sync replaces note-style titles & English page-1 dumps while preserving run_note
     store = TaskStore(tmp_path)
     pdf_path = tmp_path / "kramar.pdf"
+    raw = pdf(
+        (
+            b"AtP*: An efficient and scalable method for localizing LLM behaviour to components",
+            b"Abstract",
+            b"arXiv:2403.00745v1 [cs.LG]",
+        )
+    )
     pdf_path.write_bytes(raw)
     sha = hashlib.sha256(raw).hexdigest()
     (tmp_path / "uploads" / (sha + ".pdf")).write_bytes(raw)
@@ -425,12 +448,17 @@ def test_pdf_route_chinese_overview_retry_and_metadata_sync(tmp_path, monkeypatc
             )
             c.execute(
                 "INSERT INTO reports VALUES(?,1,1,?)",
-                (tid, json.dumps({"problem": "2024-02-23 AtP*: English dump", "legacy": True, "items": []})),
+                (
+                    tid,
+                    json.dumps({"problem": "2024-02-23 AtP*: English dump", "legacy": True, "items": []}),
+                ),
             )
     sync_paper_metadata(storage)
     r1 = storage.detail("atp-run-1")
     r2 = storage.detail("atp-run-2", revision=1)
-    assert r1["title"] == "AtP*: An efficient and scalable method for localizing LLM behaviour to components"
+    assert (
+        r1["title"] == "AtP*: An efficient and scalable method for localizing LLM behaviour to components"
+    )
     assert r2["body"]["title"] == r1["title"]
     assert r1["body"]["run_note"] != r2["body"]["run_note"]
     assert "new prompt wording" in r2["body"]["run_note"]
@@ -438,7 +466,157 @@ def test_pdf_route_chinese_overview_retry_and_metadata_sync(tmp_path, monkeypatc
     assert "arXiv:2403.00745" in r1["body"]["venue"]
 
     # 4. Verify deterministic first-page title & venue extraction
-    sample_page = "Published as a conference paper at COLM 2024\nHave Faith in Faithfulness\nMichael Hanna\nAbstract"
+    sample_page = (
+        "Published as a conference paper at COLM 2024\nHave Faith in Faithfulness\nMichael Hanna\nAbstract"
+    )
     assert extract_title_from_first_page(sample_page) == "Have Faith in Faithfulness"
     assert detect_venue_from_pages({1: sample_page})["venue"] == "COLM 2024"
-    assert detect_venue_from_pages({1: "Under review as a conference paper at ICLR 2025\nMy Paper"})["venue_verified"] is False
+    assert (
+        detect_venue_from_pages({1: "Under review as a conference paper at ICLR 2025\nMy Paper"})[
+            "venue_verified"
+        ]
+        is False
+    )
+
+
+def test_paper_metadata_does_not_promote_a_reference_or_model_guess():
+    from paper_repro.paper_meta import enrich_job_metadata, is_chinese_overview
+
+    title = "A Different Study of Signal Strength"
+    j = {
+        "title": title,
+        "venue": "ICLR 2024",
+        "venue_verified": True,
+        "arxiv_id": "2309.16042",
+        "year": "2024",
+        "citation": "fabricated",
+        "bibtex": "@inproceedings{wrong}",
+    }
+    pages = {1: title + "\nAbstract\nWe compare with arXiv:2403.00745.", 2: "References\narXiv:2403.17806"}
+    enrich_job_metadata(j, pages=pages, uploaded_via_ui=True)
+    assert j["title"] == title and not j["arxiv_id"] and not j["venue_verified"]
+    assert not j["year"] and "year" not in j["bibtex"] and "2026" not in j["bibtex"]
+    assert "fabricated" not in j["citation"] and not j["publication_url"]
+    assert not is_chinese_overview("test")
+    assert not is_chinese_overview("English abstract. " * 100 + "这只是附加在英文摘要末尾的中文文字。")
+
+
+def test_journal_crossref_title_and_doi_agree(monkeypatch):
+    import httpx
+
+    from paper_repro.paper_meta import enrich_job_metadata, resolve_publication
+
+    title = "Measuring A & B"
+    head = title + "\nAda Lin\nDOI: 10.1234/paper.8\nAbstract"
+    item = {
+        "DOI": "10.1234/paper.8",
+        "title": [title],
+        "type": "journal-article",
+        "container-title": ["Journal of Tests"],
+        "author": [{"given": "Ada", "family": "Lin"}],
+        "published": {"date-parts": [[2023]]},
+        "volume": "12",
+        "issue": "2",
+        "page": "42-55",
+    }
+
+    def fetch(url, **kwargs):
+        return httpx.Response(200, json={"message": item}, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(httpx, "get", fetch)
+    j = {"title": title, "publication": resolve_publication(head, title)}
+    enrich_job_metadata(j, pages={1: head}, uploaded_via_ui=True)
+    assert j["venue"] == "Journal of Tests" and j["publication_kind"] == "journal" and j["venue_verified"]
+    assert "@article{" in j["bibtex"] and "journal = {Journal of Tests}" in j["bibtex"]
+    assert "12(2)" in j["citation"] and "2023" in j["citation"]
+    assert not resolve_publication(head, "Another Title")
+    item["DOI"] = "10.1234/other"
+    assert not resolve_publication(head, title)
+
+
+def test_pdf_integrity_range_visibility_and_undo(tmp_path):
+    app = create_app(tmp_path, workers=0)
+    raw = pdf()
+    with TestClient(app, base_url=BASE) as c:
+        c.get("/")
+        c.headers.update(HEAD)
+        k = c.post("/api/jobs", content=raw).json()["id"]
+        route = "/api/jobs/" + k + "/pdf"
+        partial = c.get(route, headers={"Range": "bytes=0-4"})
+        assert partial.status_code == 206 and partial.content == b"%PDF-"
+        db = app.state.db
+        db.control(k, "pause")
+        undo = db.batch("home", "delete", {k: db.detail(k)["version"]}, "")
+        assert c.get(route).status_code >= 400
+        db.batch("home", "undo", {}, undo["undo"])
+        assert c.get(route).content == raw
+        next((tmp_path / "uploads").glob("*.pdf")).write_bytes(raw + b"bad")
+        assert c.get(route).status_code == 409
+
+
+def test_synthetic_paper_overrides_spurious_publication():
+    from paper_repro.paper_meta import enrich_job_metadata
+
+    j = {
+        "title": "test",
+        "venue": "Nature",
+        "citation": "Nature",
+        "bibtex": "@article{false}",
+        "year": "2024",
+    }
+    enrich_job_metadata(
+        j,
+        pages={1: "合成研究 · 仅供系统验收\nTesting a classifier"},
+        pdf_meta={"title": "Testing a classifier"},
+    )
+    assert j["publication_kind"] == "synthetic" and not j["venue_verified"]
+    assert "Nature" not in j["citation"] and "@misc" in j["bibtex"] and "2024" not in j["bibtex"]
+
+
+def test_dblp_matches_title_and_authors_and_rejects_ambiguous_results(monkeypatch):
+    import httpx
+
+    from paper_repro.paper_meta import enrich_job_metadata, lookup_dblp
+
+    title = "Exact Matching for Public Papers"
+    first = title + "\nBen Smith, Ada Lin\nAbstract\narXiv:2201.12345v3 [cs.CL]"
+    row = {
+        "title": title + ".",
+        "key": "conf/iclr/Test23",
+        "venue": "ICLR",
+        "year": "2023",
+        "authors": {"author": [{"text": "Ben Smith"}, {"text": "Ada Lin 0001"}]},
+        "type": "Conference and Workshop Papers",
+    }
+    hits = [{"info": row}]
+
+    def fetch(url, **kwargs):
+        assert kwargs["params"]["q"] == title
+        return httpx.Response(
+            200, json={"result": {"hits": {"hit": hits}}}, request=httpx.Request("GET", url)
+        )
+
+    monkeypatch.setattr(httpx, "get", fetch)
+    pub = lookup_dblp(title, first)
+    assert pub["authority"] == "DBLP"
+    job = enrich_job_metadata({"title": title, "publication": pub}, pages={1: first})
+    assert job["venue"] == "ICLR 2023" and job["year"] == "2023" and job["arxiv_version"] == "v3"
+    assert not lookup_dblp(title, first.replace("Ada Lin", "Jane Doe"))
+    hits.append({"info": {**row, "key": "conf/icml/Test23"}})
+    assert not lookup_dblp(title, first)
+
+
+def test_original_source_and_citation_are_independent_of_experiment_label():
+    from paper_repro.paper_meta import KNOWN_PAPERS_BY_DIGEST, enrich_job_metadata
+
+    digest = next(k for k, v in KNOWN_PAPERS_BY_DIGEST.items() if v == "2402.09353")
+    j = enrich_job_metadata(
+        {"title": "RTX test", "arxiv_id": "2403.00745", "source_filename": "我的上传.pdf"},
+        pages={1: "DoRA: Weight-Decomposed Low-Rank Adaptation"},
+        digest=digest,
+        uploaded_via_ui=True,
+    )
+    assert j["title"] == "DoRA: Weight-Decomposed Low-Rank Adaptation"
+    assert j["pdf_source"] == "本机上传 · 我的上传.pdf"
+    assert j["external_url"].endswith("2402.09353v6") and "PMLR" in j["citation"]
+    assert j["venue"] == "ICML 2024" and "RTX" not in j["citation"]
