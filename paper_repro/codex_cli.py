@@ -21,7 +21,8 @@ def request_json(system, evidence, *, workspace):
         try:
             process = subprocess.run(
                 [executable, "-a", "never", "exec", "--ephemeral", "-s", "read-only",
-                 "--skip-git-repo-check", "--color", "never", "-o", str(result_path), "-"],
+                 "--ignore-user-config", "--ignore-rules", "--disable", "shell_tool", "--disable", "apps",
+                 "-c", 'web_search="disabled"', "--skip-git-repo-check", "--color", "never", "-o", str(result_path), "-"],
                 input=prompt, cwd=directory, capture_output=True, encoding="utf-8",
                 errors="replace", timeout=600,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),

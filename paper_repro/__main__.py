@@ -15,7 +15,7 @@ def main() -> None:
     sub = parser.add_subparsers(dest="cmd")
 
     serve_p = sub.add_parser("serve", help="Start PaperRepro web dashboard and API")
-    serve_p.add_argument("--host", default="127.0.0.1")
+    serve_p.add_argument("--host", choices=("127.0.0.1", "localhost"), default="127.0.0.1")
     serve_p.add_argument("--port", type=int, default=8761)
     serve_p.add_argument("--workspace", default=None)
 

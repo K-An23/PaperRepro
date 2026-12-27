@@ -1,51 +1,47 @@
-# PaperRepro 0.6.0 · 论文复现实验工作台
+# PaperRepro 0.7.0 · 论文复现实验工作台
 
-## Windows 双击启动
+在 Windows 项目目录双击 [PaperRepro.exe](PaperRepro.exe)，打开 [本机工作台](http://127.0.0.1:8791/)。启动器使用同目录源码和已安装依赖的 .venv。关闭网页后实验继续。再次启动会复用服务，切换版本前先暂停任务，待保存完成后退出旧服务。启动日志位于 D:/ZIAN_Cache/PaperRepro/launcher/backend.log。
 
-在项目根目录双击 [PaperRepro.exe](PaperRepro.exe)。启动器会使用现有的 .venv，在后台静默启动服务，就绪后打开 http://127.0.0.1:8791 。再次双击会复用已运行的服务，关闭浏览器后后台仍可继续执行任务。启动失败时会弹出提示，日志保存在 D:/ZIAN_Cache/PaperRepro/launcher/backend.log（无 D 盘时使用项目下的 .launcher 目录）。
+## 第一次试用
 
-EXE 需要与项目源码和已安装依赖的 .venv 一起使用。重新构建时在项目目录运行 PowerShell 脚本 windows/build.ps1。
+1. 确认当前 Windows 账户已登录 Codex CLI。点「加入项目」，上传 [两页测试论文](examples/signed-channel.pdf)，选择「标准」，使用默认的自动设备选择。无需手填论文信息。请只上传有权交给模型服务的论文。论文文本、必要的源码片段和实验结果会交由 Codex 处理，工作台可能用标题检索 GitHub。
+2. 打开仪表盘，查看实验清单、来源、运行目录和用时估算。暂停请求会先落盘，当前操作或隔离作业停稳、保存后才显示「已暂停」。尚无耗时样本时显示估算中，后续按本轮实验平均耗时估计剩余计算时间，模型审阅和排队时间另计。
+3. 从知识库打开报告，点消融实验和曲线上的点。测试论文用固定的 16 个样本，不下载模型。预期引言为 50%，主实验为 75%，强度从 0 到 8 每隔 2 的准确率依次为 50%、62.5%、75%、87.5%、100%。反向干预为 25%，附录重排为 75%。实验标题、分组和文字结论可能随模型变化。
+4. 「继续优化」可填写意见，参考已有实验和报告生成修订版，旧版本仍可在报告中查看。明确要求「重新跑」才从头开始。运行中的任务先暂停再删除。批量操作只处理本页可见选中项，删除为软删除，可在原浏览器撤销最近一次操作。
 
+样例为合成的功能测试材料，不是发表的学术论文。按需安装 ReportLab 后，在包含微软雅黑及 Consolas 的 Windows 系统执行 examples/make_test_paper.py 可重新生成。日常使用不需要 ReportLab。
 
-## 从 PDF 到代码
+## 实验条件
 
-1. 上传 PDF，选择本机或 SSH 以及搜索强度。发布后由已登录的 Codex CLI 阅读论文，规划现象、主实验、消融和附录实验。当前文本提取上限为 60 页、12 万字符，扫描件需先 OCR。
-2. 工作台会自动执行生成的 Python 脚本。静态检查不能隔离执行权限，请在独立的实验环境运行可信任务。仓库链接记录出处，生成的实验代码按自行实现标注。
-3. 在任务面板查看进度。暂停会等待当前操作结束并保存检查点。再次运行默认继续优化，备注“重新跑”可重置搜索。搜索强度指导探索范围，单次命令仍有运行超时保护。
-4. 点击子实验查看原文对照、参数与命令。完整试验记录在任务目录 research.json，运行日志在 STATE.json。网页流程自动归档，价值与是否达标分开判断。
+- 仅供本机单用户试用。启动器默认使用 IPv4 回环地址。新版网页不开放旧版命令执行、任意路径读取或脚本生成接口。原兼容应用仅供受控的旧版回归测试，禁止作为对外服务。
+- 接收可提取文字的 PDF，最多 32 MiB、400 页、90 万字符，单页最多 8 万字符。扫描件先做 OCR。解析有独立进程和超时限制，仍请使用可信来源的文件。
+- 能按原文公式完整枚举的数值任务由固定执行器逐条计算并复算指标。其余 Python 实验需在执行端预装可信 Linux Docker 镜像，启动服务前设置 PAPER_REPRO_IMAGE 为镜像名加 @sha256 和完整摘要。镜像需提供 timeout、python 及实验依赖，GPU 还需容器支持。禁止拉取浮动标签。容器只读、禁网、限制资源，缺少条件时报告无法进行。不要将生成代码直接复制到宿主机运行。
+- 可在「算力资源」添加本机 SSH 配置中的明确 Host 别名。先通过 OpenSSH 在受信渠道核对指纹并配置非交互登录。远端需有 python，GPU 探测依赖 nvidia-smi。自动模式下数值任务使用本机，手动绑定后由指定主机计算。目标设备在提交时确定。
+- 资源清单依据论文和可取到的仓库文件生成。公开 Hugging Face 文件及 GitHub 源文件锁定提交，先查执行端缓存，再按需下载、校验和同步。授权、网络或上游信息不足时按报告提示处理。仓库链接与源码使用情况分开报告。实验脚本由 Codex 实现，工作台不直接运行作者仓库中的安装脚本。
+- 仅对论文方法本身进行复现。搜索强度指导探索范围。原文未披露的信息、关键参数、论文数字的上下文和机制归因仍需人工复核。缺少可核实的结果不代表方法无效。当前未覆盖所有训练框架、超大数据集或跨主机分布式训练。
 
-## 准备模型和数据
+## 存储与恢复
 
-Codex 根据原文及可用仓库内容选择资源，工作台锁定版本与校验值。SSH 先检查实验目录的资源缓存与 Hugging Face 对应快照。缺失文件经工作台下载、校验并同步至 SSH，服务器再次校验后才发布到资源目录。当前支持公开 Hugging Face 模型与数据文件、GitHub 已固定提交的源码文件。需要登录或接受许可的资源会返回错误。
+默认根目录为 D:/ZIAN_Cache/PaperRepro，可通过 PAPER_REPRO_HOME 或命令行 --workspace 指定。首次启动只读导入旧 tasks 中的非示例记录，旧版的有条件价值归入有价值并标明适用限制，未完成任务保留为已中断，缺少 PDF 的旧记录只能查看。新任务由两个工作进程从 SQLite 队列领取，浏览器通过事件流刷新快照。断线时按同一作业编号核实回执。未确认的作业禁止强制重跑或删除。
 
-脚本从 `PAPER_REPRO_SETTINGS` 的 `assets` 取得资源名与执行端路径。生成草稿可以用 `prepared_asset(name)` 和 `load_prepared_causal_lm(name, device)` 读取已准备资源。依赖官方数据生成器的实验使用受审阅脚本入口。重放包记录实际运行的清单、校验值与执行端路径，跨机器重放需先准备对应资源并调整路径。
+| 位置 | 用途 |
+| --- | --- |
+| studio.db | 任务、报告版本、用户分类、设备与事件 |
+| backups | 每天首次启动时校验过的数据库快照 |
+| uploads、runs | 原文、实验计划、脚本、试验参数、结果和运行日志 |
+| receipts、asset-blobs | 本机执行回执和校验过的资源 |
+| ~/paper_repro_runs | SSH 端缓存、作业及回执 |
 
-MNIST 分类模式由模型生成网络、优化器和损失，工作台负责校验数据、固定种子、训练和评估，执行端需要 PyTorch 和 NumPy。首次执行时从公开 MNIST 镜像获取 4 个压缩文件，核对指纹后按需同步至 SSH，重放包包含数据。可提前把标准压缩文件放入工作区 datasets/mnist。二值输入按 0.5 阈值处理。内置过程使用打乱后的整批数据，不足一批的尾部跳过。
+数据库快照不包括原文与运行文件。整机迁移先停稳任务并停止服务，完整备份工作目录和远端回执。恢复时在独立工作目录验证快照及对应文件，避免两套服务重复派发同一实验。
 
-通用模式生成 run_experiment(variant, seed, data_dir, device) 函数。运行端需准备依赖与 data 目录下的数据。每次复现聚焦一组实验，其他数据集、需额外权重或分布式训练的论文依赖实际资源及实现核验。自动生成不保证任意论文都能运行。
+## 开发与测试
 
-## DeepSeek 配置
-
-两套工作台均优先从本机进程的 DEEPSEEK_API_KEY 读取密钥。Windows 还支持当前用户 DPAPI 凭据。默认使用 deepseek-flash，可通过 ZIAN_DEEPSEEK_MODEL 指定其他可用模型。更新凭据时在本机 PowerShell 中运行以下命令，密钥输入不会回显。
+从项目根目录运行。临时工作区用于隔离试验，勿与正式实例共用同一目录。
 
 ~~~powershell
-$dir = Join-Path $env:LOCALAPPDATA 'ZIAN_AI'
-New-Item -ItemType Directory -Force -Path $dir | Out-Null
-Read-Host 'DeepSeek API key' -AsSecureString | ConvertFrom-SecureString | Set-Content -Encoding ascii -LiteralPath (Join-Path $dir 'deepseek.dpapi')
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe -m paper_repro serve --port 8761 --workspace D:/ZIAN_Cache/PaperRepro-trial
 ~~~
 
-## 兼容接口
-
-旧版清单、生成和执行接口保留用于脚本接入，接口定义见本机服务的 /docs。网页发布使用 /api/tasks/{task_id}/research，暂停使用 /api/tasks/{task_id}/pause。任务目录中的 research.json 记录逐条件进度、参数和错误。网页实测自动归档，归档不代表通过 RSI 导出条件。
-
-## 本地启动
-
-从已有环境升级时，用项目解释器安装新增的 scipy>=1.11 依赖。首次安装可执行 uv sync --extra dev 或 pip install -e ".[dev]"。
-
-
-
-```bash
-cd E:\personel_projects\PaperRepro
-.\.venv\Scripts\python.exe -m paper_repro serve --port 8761
-# 浏览器访问 http://127.0.0.1:8761
-```
+测试覆盖本机访问边界、重复提交、并发领取、过期回执、暂停与恢复、设备冲突、资源校验、报告修订、批量事务、备份与旧版兼容。自动化测试中模拟的模型与容器不代表真实大模型训练已经验收。

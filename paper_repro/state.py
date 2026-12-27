@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import time
 import uuid
 from pathlib import Path
 
@@ -23,6 +24,20 @@ def ensure_workspace(workspace: Path | None = None) -> Path:
     return root
 
 
+def _publish(temp, path):
+    # Windows readers can briefly hold a handle without FILE_SHARE_DELETE.
+    # Never truncate the destination or retry unrelated filesystem errors.
+    for delay in (0.01, 0.02, 0.04, 0.08, 0.16, 0.32):
+        try:
+            os.replace(temp, path)
+            return
+        except PermissionError as exc:
+            if getattr(exc, "winerror", None) not in (5, 32, 33):
+                raise
+            time.sleep(delay)
+    os.replace(temp, path)
+
+
 def atomic_write_json(path: Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
@@ -31,7 +46,7 @@ def atomic_write_json(path: Path, payload: dict) -> None:
             json.dump(payload, fh, ensure_ascii=False, indent=2)
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp_name, path)
+        _publish(tmp_name, path)
     except Exception:
         if os.path.exists(tmp_name):
             os.unlink(tmp_name)
@@ -46,7 +61,7 @@ def atomic_write_text(path: Path, text: str) -> None:
             fh.write(text)
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp_name, path)
+        _publish(tmp_name, path)
     except Exception:
         if os.path.exists(tmp_name):
             os.unlink(tmp_name)

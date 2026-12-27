@@ -39,7 +39,8 @@ class SSHRunner:
         args = [
             "ssh",
             "-o",
-            "StrictHostKeyChecking=accept-new",
+            "StrictHostKeyChecking=yes",
+            "-o", "ForwardAgent=no", "-o", "ClearAllForwardings=yes",
             "-o",
             f"ConnectTimeout={timeout_sec}",
             "-o",

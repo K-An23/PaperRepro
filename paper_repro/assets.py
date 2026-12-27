@@ -19,6 +19,7 @@ from typing import Literal
 
 from . import codex_cli
 from .pdf_agent import extract
+from .desk_runner import exclusive
 
 
 class AssetRequest(BaseModel):
@@ -49,6 +50,13 @@ def safe_path(value):
     return "/".join(parts)
 
 
+def check_origin(request):
+    host=request.url.host or ""
+    if request.url.scheme!="https" or request.url.port not in (None,443) or not (
+        host in ("huggingface.co","raw.githubusercontent.com","cdn-lfs.hf.co") or
+        host.endswith((".huggingface.co",".hf.co",".xethub.hf.co"))):
+        raise ValueError("资源重定向到未授权站点")
+
 def get(client, url):
     try:
         response = client.get(url)
@@ -72,7 +80,7 @@ def github_source(repo, revision, requested_files, folder):
         def git(*args):
             try:
                 result = subprocess.run(
-                    ["git", *args], cwd=git_dir, capture_output=True, timeout=120,
+                    ["git", "-c", "http.followRedirects=false", "-c", "credential.helper=", *args], cwd=git_dir, capture_output=True, timeout=120,
                     env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
@@ -121,7 +129,7 @@ def resolve(task, request, folder):
     if not task.pdf_path:
         raise ValueError("资源规划需要论文 PDF")
     pages, pdf_sha = extract(Path(task.pdf_path), request.pages)
-    with httpx.Client(timeout=35, follow_redirects=True) as client:
+    with httpx.Client(timeout=35, follow_redirects=True, event_hooks={'request':[check_origin]}) as client:
         source = None
         source_files = {}
         if task.repo_url:
@@ -187,7 +195,7 @@ def resolve_asset(client, asset, source, source_files):
         row = metadata.get(path, {})
         lfs = row.get("lfs") or {}
         digest = lfs.get("sha256") or row.get("blobId") or ""
-        if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", digest) or not isinstance(row.get("size"), int):
+        if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", digest) or not isinstance(row.get("size"), int) or not 0 <= row["size"] <= 64*1024**3:
             raise ValueError(f"上游缺少可验证的文件元数据 · {repo}/{path}")
         files.append(dict(path=path, size=row["size"], digest=digest, url=f"{base}/{quote(path)}"))
     return dict(asset.model_dump(exclude={"files", "revision"}), revision=revision,
@@ -253,6 +261,14 @@ def remote_step(runner, action, root, asset, file, temp):
 
 def obtain(client, cache, file):
     cache.mkdir(parents=True, exist_ok=True)
+    # One writer per digest across workers. A waiting reader always verifies the published file.
+    locks = cache.parent / (cache.name + "-locks")
+    locks.mkdir(exist_ok=True)
+    with exclusive(locks / (file["digest"] + ".lock"), wait=True):
+        return _obtain_locked(client, cache, file)
+
+
+def _obtain_locked(client, cache, file):
     target = cache / file["digest"]
     if verify_file(target, file):
         return target
@@ -270,8 +286,8 @@ def obtain(client, cache, file):
         if not verify_file(temp, file):
             raise RuntimeError(f"下载校验失败 · {file['path']}")
         temp.replace(target)
-    except httpx.HTTPError as exc:
-        raise RuntimeError(f"资源下载失败 · {file['url']} · {exc}") from None
+    except httpx.HTTPError:
+        raise RuntimeError(f"资源下载失败 · {file['url']}") from None
     finally:
         temp.unlink(missing_ok=True)
     return target
@@ -281,7 +297,7 @@ def prepare(manifest, workspace, folder, runner, log):
     import shutil
 
     paths, receipts = {}, []
-    with httpx.Client(timeout=120, follow_redirects=True) as client:
+    with httpx.Client(timeout=120, follow_redirects=True, event_hooks={'request':[check_origin]}) as client:
         for asset in manifest["assets"]:
             relative = PurePosixPath(".paper-repro-assets", asset["kind"], *asset["repo"].split("/"), asset["revision"])
             root = str(PurePosixPath(runner.cfg.remote_workdir.replace("\\", "/")) / relative) if runner else str(folder / relative)

@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from .desktop import create_app as create_app
 from .campaign import CampaignRequest
 from .assets import AssetRequest
 from .research import Research, Start
@@ -71,7 +72,7 @@ class KBBatchIngestRequest(BaseModel):
     task_ids: list[str]
 
 
-def create_app(workspace: Path | None = None) -> FastAPI:
+def create_legacy_app(workspace: Path | None = None) -> FastAPI:
     app = FastAPI(title="PaperRepro API", version="0.6.0")
 
     @app.middleware("http")

@@ -6,7 +6,7 @@ import sys
 from fastapi.testclient import TestClient
 import pytest
 
-from paper_repro.server import create_app
+from paper_repro.server import create_legacy_app as create_app
 from paper_repro.schemas import ResourceProfile
 
 PLAN = dict(

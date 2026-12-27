@@ -6,7 +6,7 @@ from pypdf.generic import NameObject, DictionaryObject, DecodedStreamObject
 import pytest
 
 from paper_repro import pdf_agent as agent
-from paper_repro.server import create_app
+from paper_repro.server import create_legacy_app as create_app
 
 
 def pdf():

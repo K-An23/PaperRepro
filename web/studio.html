@@ -1,0 +1,466 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><link
+    rel="icon"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='12' fill='%23151d32'/%3E%3Cpath d='M8 15L7 7L16 12H24L33 7L32 15V27Q20 36 8 27Z' stroke='%23aac2ff' stroke-width='2' fill='none'/%3E%3Cpath d='M15 18V23M25 18V23' stroke='%236ce5df' stroke-width='3'/%3E%3C/svg%3E"
+  /><title>PaperRepro · 复现工作台</title>
+  <link rel="stylesheet" href="/studio.css" />
+  <svg
+    xmlns="http://www.w3.org/2000/svg"
+    width="0"
+    height="0"
+    aria-hidden="true"
+    style="position: absolute; pointer-events: none"
+  >
+    <defs>
+      <linearGradient id="pearl" x2=".45" y2="1">
+        <stop stop-color="#f4f7ff" />
+        <stop offset=".5" stop-color="#c7d3ff" />
+        <stop offset="1" stop-color="#798ccf" />
+      </linearGradient>
+      <linearGradient id="shell" x2=".3" y2=".9">
+        <stop stop-color="#a3baff" />
+        <stop offset=".55" stop-color="#687ade" />
+        <stop offset="1" stop-color="#373d83" />
+      </linearGradient>
+      <linearGradient id="visor" x2="0" y2="1">
+        <stop stop-color="#292e54" />
+        <stop offset="1" stop-color="#0d122c" />
+      </linearGradient>
+      <linearGradient id="glass" x2=".85" y2="1">
+        <stop stop-color="#809cf4" stop-opacity=".55" />
+        <stop offset="1" stop-color="#396aa1" stop-opacity=".15" />
+      </linearGradient>
+      <g id="head">
+        <path
+          d="M-29-7 Q-30-22 -26-26 Q-23-28 -11-18 L11-18 Q25-28 27-25 Q30-21 29-6"
+          fill="url(#pearl)"
+          stroke="#bbcafa"
+          stroke-width="1.3"
+        />
+        <path d="M-26-13l1-9 8 7m43 2-1-9-8 7" stroke="#7484cf" fill="#7580c3" stroke-linejoin="round" />
+        <rect x="-35" y="-6" width="70" height="17" rx="7" fill="url(#shell)" />
+        <rect
+          x="-31"
+          y="-18"
+          width="62"
+          height="39"
+          rx="17"
+          fill="url(#pearl)"
+          stroke="#e1e6ff"
+          stroke-width=".9"
+        />
+        <rect
+          x="-27"
+          y="-14"
+          width="54"
+          height="31"
+          rx="14"
+          fill="url(#visor)"
+          stroke="#606ea1"
+          stroke-width="1.4"
+        />
+        <path
+          d="M-22-6Q-16-13 0-11"
+          stroke="#727eaa"
+          stroke-width="1.6"
+          stroke-linecap="round"
+          fill="none"
+          opacity=".6"
+        />
+        <g class="blink" fill="#86f9ff">
+          <rect x="-13" y="-4" width="5" height="10" rx="2.5" />
+          <rect x="8" y="-4" width="5" height="10" rx="2.5" />
+        </g>
+        <path
+          d="M-4 6q2 3 4 0 2 3 4 0"
+          fill="none"
+          stroke="#8edeff"
+          stroke-width="1.5"
+          stroke-linecap="round"
+        />
+        <path d="M-18 6h3m30 0h3" stroke="#e59cba" stroke-width="2" stroke-linecap="round" />
+      </g>
+      <path id="glint" d="M0-6Q.8-.8 5 0Q.8.8 0 6Q-.8.8-5 0Q-.8-.8 0-6" fill="currentColor" />
+      <symbol id="orbit" viewBox="0 0 250 128">
+        <g fill="none" stroke="#7188d5" stroke-width=".85">
+          <ellipse cx="128" cy="69" rx="111" ry="32" transform="rotate(-14 128 69)" opacity=".6" />
+          <ellipse
+            cx="128"
+            cy="69"
+            rx="95"
+            ry="48"
+            transform="rotate(16 128 69)"
+            opacity=".43"
+            stroke-dasharray="2 5"
+          />
+          <path d="M18 53h18l9-10h25M183 100h14l9-9h26" opacity=".35" />
+        </g>
+        <circle cx="226" cy="39" r="4.5" fill="url(#pearl)" />
+        <circle cx="26" cy="94" r="3" fill="#86efdf" />
+        <circle cx="44" cy="43" r="2" fill="#929ee2" />
+        <use href="#glint" x="182" y="22" color="#ffc57c" />
+        <use href="#glint" x="69" y="86" color="#b6c7ff" />
+        <use href="#glint" x="204" y="72" color="#c1caff" />
+        <g class="float-cat">
+          <g transform="translate(123 49) rotate(-8)">
+            <path
+              d="M18 40q28 12 24-5t10-9"
+              fill="none"
+              stroke="#8fa2e4"
+              stroke-width="6"
+              stroke-linecap="round"
+            />
+            <circle cx="52" cy="26" r="4" fill="#ffd397" />
+            <rect x="-22" y="16" width="44" height="36" rx="16" fill="url(#shell)" />
+            <path
+              d="M-14 44l-6 7q-1 8 10 6l7-8m17-5 8 6q4 8-9 7L5 48"
+              fill="url(#pearl)"
+              stroke="#808fcd"
+              stroke-width="1.2"
+            />
+            <use href="#head" />
+            <g transform="translate(-8 29) rotate(11)">
+              <path
+                d="M0 0q12-6 25-2v20Q14 16 0 22q-13-6-25-3V-3Q-13-6 0 0"
+                fill="#303960"
+                stroke="#b8ccff"
+                stroke-width="1.7"
+                stroke-linejoin="round"
+              />
+              <path d="M0 1v20m-21-19 14 1m-14 4 11 1" stroke="#99b0fa" stroke-width="1.4" />
+              <path d="M5 12l5-6 4 2 7-7" fill="none" stroke="#70efea" stroke-width="1.6" />
+              <ellipse cx="-25" cy="10" rx="5.2" ry="6.5" fill="url(#pearl)" />
+              <ellipse cx="25" cy="10" rx="5.2" ry="6.5" fill="url(#pearl)" />
+            </g>
+          </g>
+        </g>
+        <g transform="translate(60 31) rotate(-18)">
+          <rect x="-11" y="-11" width="22" height="19" rx="4" fill="url(#glass)" stroke="#93a6f5" />
+          <path d="M-6 3v-4m6 4v-9m6 9v-6" stroke="#b4ccff" stroke-width="2" />
+        </g>
+      </symbol>
+    </defs>
+  </svg>
+  <header class="row">
+    <div class="flex">
+      <strong
+        ><svg class="brand" width="39" height="36" viewBox="-38 -33 76 65" aria-hidden="true">
+          <use href="#head" /></svg
+        >PaperRepro</strong
+      >
+    </div>
+    <nav>
+      <button data-route="home">
+        <svg
+          class="icon"
+          width="18"
+          height="18"
+          viewBox="0 0 24 24"
+          stroke="currentColor"
+          fill="none"
+          stroke-width="1.7"
+          stroke-linejoin="round"
+          stroke-linecap="round"
+          aria-hidden="true"
+        >
+          <path d="M3 3h7v10H3zM14 3h7v6h-7zM14 13h7v8h-7zM3 17h7v4H3z" /></svg
+        >仪表盘</button
+      ><button data-route="library">
+        <svg
+          class="icon"
+          width="18"
+          height="18"
+          viewBox="0 0 24 24"
+          stroke="currentColor"
+          fill="none"
+          stroke-width="1.7"
+          stroke-linejoin="round"
+          stroke-linecap="round"
+          aria-hidden="true"
+        >
+          <path d="M3 4h4v16H3zM10 4h3v16h-3zM16 6l3-1 3 14-3 1z" /></svg
+        >知识库 <span id="libcount"></span></button
+      ><button data-route="resources">
+        <svg
+          class="icon"
+          width="18"
+          height="18"
+          viewBox="0 0 24 24"
+          stroke="currentColor"
+          fill="none"
+          stroke-width="1.7"
+          stroke-linejoin="round"
+          stroke-linecap="round"
+          aria-hidden="true"
+        >
+          <rect x="5" y="5" width="14" height="14" rx="3" />
+          <path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3M9 9h6v6H9z" /></svg
+        >算力资源
+      </button>
+    </nav>
+    <div class="flex">
+      <span class="pill sandbox" id="connection"><i></i>连接中</span
+      ><button class="primary" data-route="create">
+        <svg
+          class="icon"
+          width="18"
+          height="18"
+          viewBox="0 0 24 24"
+          stroke="currentColor"
+          fill="none"
+          stroke-width="1.7"
+          stroke-linejoin="round"
+          stroke-linecap="round"
+          aria-hidden="true"
+        >
+          <path d="M5 12h14M12 5v14" /></svg
+        >加入项目
+      </button>
+    </div>
+  </header>
+  <section id="dash">
+    <button id="mobile"></button>
+    <div class="layout">
+      <aside id="side">
+        <div class="row wrap listHeading">
+          <h2>
+            <svg
+              class="icon"
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+              fill="none"
+              stroke-width="1.7"
+              stroke-linejoin="round"
+              stroke-linecap="round"
+              aria-hidden="true"
+            >
+              <path d="M7 3h13v14H7zM4 7H3v14h13v-1M10 7h7m-7 4h4" /></svg
+            >复现论文
+          </h2>
+          <small id="total"></small
+          ><button type="button" class="manage" id="manage-home" aria-controls="homeBar" aria-expanded="false">
+            批量管理
+          </button>
+        </div>
+        <input id="find" type="search" aria-label="搜索论文" placeholder="搜索论文、方法或模型" />
+        <div id="tabs"></div>
+        <div id="homeBar"></div>
+        <div id="list"></div>
+        <div class="row" id="pages"></div>
+      </aside>
+      <section id="noPaper" hidden></section>
+      <main id="main">
+        <button class="soft" id="back" hidden>‹ 返回知识库</button>
+        <div class="row meta">
+          <span class="cap" id="meta"></span>
+          <div class="flex" id="actions"></div>
+        </div>
+        <div class="overview">
+          <svg class="reader" viewBox="0 0 250 128" aria-hidden="true"><use href="#orbit" /></svg>
+          <h1 id="title"></h1>
+          <button id="expandTitle" hidden>展开完整标题</button>
+          <p class="intro" id="problem"></p>
+        </div>
+        <div id="provenance"></div>
+        <div id="runmeta"></div>
+        <details id="report" class="report"></details>
+        <div class="panel">
+          <div class="row paneltop">
+            <h2>
+              <svg
+                class="icon"
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+                fill="none"
+                stroke-width="1.7"
+                stroke-linejoin="round"
+                stroke-linecap="round"
+                aria-hidden="true"
+              >
+                <path d="M8 3h8m-6 0v6L4 19q-.7 2 2 2h12q2.7 0 2-2L14 9V3M8 13h8" />
+                <circle cx="11" cy="17" r=".6" /></svg
+              >实验一览
+            </h2>
+            <div class="flex" id="stats"></div>
+          </div>
+          <div class="flex" id="tools">
+            <div class="controls flex" style="width: 100%">
+              <input type="search" id="q" placeholder="搜索当前论文的实验" /><select
+                id="group"
+                aria-label="实验类型"
+              ></select
+              ><select id="status" aria-label="实验状态"></select
+              ><select id="density" aria-label="行距">
+                <option value="">舒展</option>
+                <option value="compact">紧凑</option>
+              </select>
+            </div>
+          </div>
+          <div id="scroller" class="scroller" tabindex="0" aria-label="可滚动的实验列表">
+            <table id="table">
+              <colgroup>
+                <col style="width: 32%" />
+                <col style="width: 115px" />
+                <col />
+                <col style="width: 36px" />
+              </colgroup>
+              <thead>
+                <tr>
+                  <th>实验名称</th>
+                  <th>复现状态</th>
+                  <th>结果与进度</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="rows"></tbody>
+            </table>
+          </div>
+          <div class="foot" id="foot"></div>
+        </div>
+      </main>
+    </div>
+  </section>
+  <section id="library" class="layout library" hidden>
+    <aside>
+      <h2>
+        <svg
+          class="icon"
+          width="18"
+          height="18"
+          viewBox="0 0 24 24"
+          stroke="currentColor"
+          fill="none"
+          stroke-width="1.7"
+          stroke-linejoin="round"
+          stroke-linecap="round"
+          aria-hidden="true"
+        >
+          <path d="M3 4h4v16H3zM10 4h3v16h-3zM16 6l3-1 3 14-3 1z" /></svg
+        >论文归档
+      </h2>
+      <div id="val" style="margin-top: 12px"></div>
+      <div class="row recent"><strong>我的文件夹</strong><button class="soft" id="make">＋ 新建</button></div>
+      <div id="folders"></div>
+      <div class="flex wrap" id="editTools" hidden>
+        <button id="rename" class="soft">重命名</button><button id="drop" class="soft">删除文件夹</button>
+      </div>
+    </aside>
+    <main id="libmain">
+      <div class="row wrap">
+        <div>
+          <span class="cap">知识库　/　已完成的复现</span>
+          <h1 id="libtitle"></h1>
+        </div>
+        <div class="flex wrap">
+          <input id="libquery" type="search" placeholder="搜索已归档的论文" /><select
+            id="sort"
+            aria-label="完成时间排序"
+          >
+            <option>最新完成</option>
+            <option>最早完成</option></select
+          ><button
+            type="button"
+            class="manage"
+            id="manage-library"
+            aria-controls="libraryBar"
+            aria-expanded="false"
+          >
+            批量管理
+          </button>
+        </div>
+      </div>
+      <p id="libinfo" class="muted"></p>
+      <div id="libraryBar"></div>
+      <div id="books"></div>
+      <div class="row" id="kbpages"></div>
+    </main>
+  </section>
+  <section class="formpage" id="create" hidden>
+    <span class="cap">加入项目</span>
+    <h1>上传论文 PDF</h1>
+    <p class="muted">上传后自动提取题目、核对源码和实验条件。请仅提交允许发送给模型服务的材料。</p>
+    <form id="newpaper" class="panel">
+      <label id="dropzone"
+        ><input id="pdf" type="file" accept="application/pdf,.pdf" required /><svg
+          class="reader"
+          viewBox="0 0 250 128"
+          aria-hidden="true"
+        >
+          <use href="#orbit" />
+        </svg>
+        <h2 id="filename">点击选择或拖入一篇 PDF</h2>
+        <small id="filehint"
+          >原文保存在本机，文本交由已登录的 Codex CLI 处理，可能按标题搜索 GitHub</small
+        ></label
+      >
+      <div class="row wrap" style="margin: 20px 0">
+        <small id="defaultHost"></small
+        ><label class="effortLabel"
+          ><span>搜索强度</span
+          ><select id="effort">
+            <option>轻量</option>
+            <option selected>标准</option>
+            <option>深入</option>
+          </select></label
+        >
+      </div>
+      <div class="row">
+        <button type="button" class="soft" id="cancelNew">取消</button
+        ><button class="primary">加入并开始复现</button>
+      </div>
+    </form>
+  </section>
+  <section id="resources" class="formpage" hidden>
+    <div class="row">
+      <div>
+        <span class="cap">资源管理　/　SSH 与本机</span>
+        <h1>算力资源</h1>
+        <div class="muted" id="gpuCounts"></div>
+      </div>
+      <div class="flex wrap">
+        <button
+          type="button"
+          class="manage"
+          id="manage-resources"
+          aria-controls="resourcesBar"
+          aria-expanded="false"
+        >
+          批量管理</button
+        ><button id="local" class="soft">探查本机</button
+        ><button class="primary" id="allHosts">全部检测</button>
+      </div>
+    </div>
+    <div id="hw" hidden class="progressline"></div>
+    <div class="report row">
+      <div id="recommend"></div>
+      <button class="soft" id="autoGPU">使用自动推荐</button>
+    </div>
+    <div class="row">
+      <div id="policy"></div>
+      <datalist id="aliases"></datalist>
+      <form id="addHost" class="gpuAdd">
+        <input id="alias" list="aliases" placeholder="本机 SSH 配置中的别名" maxlength="160" required /><button
+          class="primary"
+        >
+          ＋ 添加主机
+        </button>
+      </form>
+    </div>
+    <div id="resourcesBar"></div>
+    <div class="panel">
+      <div class="gpuHead">
+        <span>主机</span><span>连接状态</span><span>GPU 利用率与显存</span><span>操作</span>
+      </div>
+      <div id="machines"></div>
+    </div>
+  </section>
+  <dialog id="modal"></dialog>
+  <div id="toast" hidden role="status"></div>
+  <dialog id="drawer"></dialog>
+  <script src="/studio.js"></script>
+</html>

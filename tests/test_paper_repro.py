@@ -18,7 +18,7 @@ from paper_repro.schemas import (
     ResourceProfile,
     ValueDecision,
 )
-from paper_repro.server import create_app
+from paper_repro.server import create_legacy_app as create_app
 
 
 def test_classifier_never_returns_other() -> None:

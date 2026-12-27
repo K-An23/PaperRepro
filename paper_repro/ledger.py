@@ -1,0 +1,380 @@
+"""Durable desktop queue. All changes and their notifications share one transaction."""
+
+import json
+import re
+import sqlite3
+import time
+import uuid
+from contextlib import contextmanager
+from pathlib import Path
+
+from .state import ensure_workspace
+
+
+def encode(value):
+    return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+
+
+def uid():
+    return uuid.uuid4().hex
+
+
+def aliases():
+    path = Path.home() / ".ssh/config"
+    if not path.is_file():
+        return set()
+    return {
+        x
+        for line in path.read_text("utf-8-sig", errors="ignore").splitlines()
+        if re.match(r"^\s*Host\s+", line, re.IGNORECASE)
+        for x in line.split("#")[0].split()[1:]
+        if re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,80}", x)
+    }
+
+
+def first(c, sql, args=()):
+    row = c.execute(sql, args).fetchone()
+    if row is None:
+        raise ValueError("记录不存在或已移入回收站")
+    return dict(row)
+
+
+def event(c, key, kind):
+    c.execute("INSERT INTO events(job,kind,at) VALUES(?,?,?)", (key, kind, time.time()))
+    c.execute("DELETE FROM events WHERE seq <= (SELECT max(seq)-5000 FROM events)")
+
+
+def report_stats(job):
+    items = job.get("items", [])
+    done = sum(i.get("status") in ("达标", "未达标", "无法进行") for i in items)
+    return len(items), done
+
+
+class Ledger:
+    def __init__(self, root):
+        self.root = ensure_workspace(root)
+        self.db = self.root / "studio.db"
+
+    @contextmanager
+    def connect(self, write=False):
+        c = sqlite3.connect(self.db, timeout=6, isolation_level=None)
+        c.row_factory = sqlite3.Row
+        try:
+            if write:
+                c.execute("BEGIN IMMEDIATE")
+            yield c
+            c.commit()
+        except BaseException:
+            c.rollback()
+            raise
+        finally:
+            c.close()
+
+    def init(self):
+        with self.connect() as c:
+            c.execute("PRAGMA journal_mode=WAL")
+            c.executescript("""
+            CREATE TABLE IF NOT EXISTS jobs(
+              id TEXT PRIMARY KEY,request TEXT UNIQUE,digest TEXT,title TEXT,state TEXT,
+              phase TEXT DEFAULT '',intensity TEXT,feedback TEXT DEFAULT '',target TEXT,
+              generation INTEGER DEFAULT 1, owner TEXT, lease REAL DEFAULT 0,
+              stop INTEGER DEFAULT 0,updated REAL,created REAL,done INTEGER DEFAULT 0,total INTEGER DEFAULT 0, eta REAL DEFAULT 0,
+              version INTEGER DEFAULT 1,published INTEGER DEFAULT 0,ended REAL DEFAULT 0,
+              summary TEXT DEFAULT '',value TEXT DEFAULT '',folder TEXT DEFAULT '',
+              deleted TEXT DEFAULT '',error TEXT DEFAULT '',body TEXT DEFAULT '{}');
+            CREATE INDEX IF NOT EXISTS recent ON jobs(deleted,updated DESC);
+            CREATE TABLE IF NOT EXISTS reports(job TEXT,revision INTEGER,created REAL,body TEXT,
+              PRIMARY KEY(job,revision));
+            CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT,job TEXT,kind TEXT,at REAL);
+            CREATE TABLE IF NOT EXISTS hosts(name TEXT PRIMARY KEY,body TEXT DEFAULT '{}',deleted TEXT DEFAULT '',
+              checking INTEGER DEFAULT 0, version INTEGER DEFAULT 1);
+            CREATE TABLE IF NOT EXISTS prefs(key TEXT PRIMARY KEY,value TEXT);
+            INSERT OR IGNORE INTO prefs VALUES ('target',''),('folders','[]');
+            CREATE TABLE IF NOT EXISTS trash(token TEXT PRIMARY KEY,scope TEXT,created REAL,binding TEXT,restored INTEGER DEFAULT 0);
+            """)
+            c.execute("UPDATE hosts SET checking=0 WHERE checking=1")
+
+    def can_resume(self, key):
+        with self.connect() as c:
+            digest = first(c, "SELECT digest FROM jobs WHERE id=?", (key,))["digest"]
+        return bool(digest) and (self.root / "uploads" / (digest + ".pdf")).is_file()
+
+    def backup(self):
+        # A daily snapshot of the ledger. Large immutable runs and PDFs remain separate.
+        folder = self.root / "backups"
+        folder.mkdir(exist_ok=True)
+        target = folder / (time.strftime("%Y-%m-%d") + ".db")
+        if target.exists():
+            return
+        tmp = target.with_suffix("." + uid() + ".part")
+        dest = sqlite3.connect(tmp)
+        try:
+            with self.connect() as c:
+                c.backup(dest)
+            if dest.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                raise ValueError("任务索引备份校验失败")
+        finally:
+            dest.close()
+        tmp.replace(target)
+
+    def submit(self, digest, key, intensity):
+        with self.connect(True) as c:
+            old = c.execute("SELECT id,digest,intensity FROM jobs WHERE request=?", (key,)).fetchone()
+            if old:
+                if (old["digest"], old["intensity"]) != (digest, intensity):
+                    raise ValueError("相同请求编号对应了不同的内容")
+                return old["id"]
+            target = first(c, "SELECT value FROM prefs WHERE key='target'")["value"]
+            job = uid()
+            now = time.time()
+            c.execute(
+                """INSERT INTO jobs(id,request,digest,title,state,phase,intensity,target,updated,created)
+                         VALUES(?,?,?,'正在读取论文','排队中','等待后台接收',?,?,?,?)""",
+                (job, key, digest, intensity, target, now, now),
+            )
+            event(c, job, "new")
+            return job
+
+    def claim(self, owner):
+        now = time.time()
+        with self.connect(True) as c:
+            row = c.execute(
+                """SELECT * FROM jobs WHERE deleted='' AND
+               (state='排队中' OR (state='进行中' AND lease<?))
+               ORDER BY created LIMIT 1""",
+                (now,),
+            ).fetchone()
+            if not row:
+                return
+            c.execute(
+                """UPDATE jobs SET owner=?,lease=?,state='进行中',phase=?,updated=?,version=version+1 WHERE id=?""",
+                (owner, now + 35, "正在恢复并核对作业" if row["owner"] else "解析论文", now, row["id"]),
+            )
+            event(c, row["id"], "claim")
+            return dict(row, owner=owner)
+
+    def renew(self, key, owner):
+        with self.connect(True) as c:
+            return c.execute(
+                "UPDATE jobs SET lease=? WHERE id=? AND owner=?", (time.time() + 35, key, owner)
+            ).rowcount
+
+    def commit(self, row, job, phase, state="进行中", error=""):
+        key = row["id"]
+        total, done = report_stats(job)
+        durations = [
+            i["elapsed"] for i in job.get("items", []) if i.get("elapsed") and i["status"] != "无法进行"
+        ]
+        eta = (total - done) * sum(durations) / len(durations) if durations else 0
+        now = time.time()
+        with self.connect(True) as c:
+            r = first(
+                c,
+                "SELECT * FROM jobs WHERE id=? AND owner=? AND generation=?",
+                (key, row["owner"], row["generation"]),
+            )
+            if r["stop"] and state in ("进行中", "已完成") and not job.get("dispatch"):
+                state, phase = "已暂停", "已保存，下次从此处继续"
+            published = r["published"]
+            ended = r["ended"]
+            summary = r["summary"]
+            value = r["value"]
+            if state == "已完成":
+                published += 1
+                ended = now
+                summary = job["conclusion"]
+                value = job["value"]
+                c.execute("INSERT INTO reports VALUES(?,?,?,?)", (key, published, now, encode(job)))
+            owner = row["owner"] if state == "进行中" else None
+            c.execute(
+                """UPDATE jobs SET title=?,body=?,phase=?,updated=?,state=?,owner=?,stop=?,error=?,
+               summary=?,value=?,published=?,ended=?,total=?,done=?,eta=?,version=version+1 WHERE id=?""",
+                (
+                    job.get("title", r["title"]),
+                    encode(job),
+                    phase,
+                    now,
+                    state,
+                    owner,
+                    r["stop"] if owner else 0,
+                    error,
+                    summary,
+                    value,
+                    published,
+                    ended,
+                    total,
+                    done,
+                    eta,
+                    key,
+                ),
+            )
+            event(c, key, state)
+            return state
+
+    def control(self, key, action, feedback="", intensity="标准", version=None):
+        with self.connect(True) as c:
+            r = first(c, "SELECT * FROM jobs WHERE id=? AND deleted=''", (key,))
+            if version is not None and r["version"] != version and action != "pause":
+                raise ValueError("任务已更新，请刷新后再操作")
+            if action == "pause":
+                if r["state"] not in ("进行中", "排队中"):
+                    raise ValueError("任务没有运行")
+                c.execute(
+                    """UPDATE jobs SET stop=(state='进行中'),state=CASE WHEN state='排队中'
+                  THEN '已暂停' ELSE state END,version=version+1 WHERE id=?""",
+                    (key,),
+                )
+            elif action in ("resume", "restart"):
+                if r["state"] in ("排队中", "进行中"):
+                    raise ValueError("已在运行")
+                job = json.loads(r["body"])
+                if not r["digest"] or not (self.root / "uploads" / (r["digest"] + ".pdf")).is_file():
+                    raise ValueError("找不到原始 PDF，请重新上传")
+                fresh = action == "restart" or r["state"] == "已完成"
+                if fresh and job.get("dispatch"):
+                    raise ValueError("上次执行尚未确认，请先恢复并核实")
+                if fresh:
+                    job = {} if action == "restart" else {"baseline": r["published"]}
+                elif job.get("legacy"):
+                    job = {"imported": job}
+                    fresh = True
+                c.execute(
+                    """UPDATE jobs SET generation=generation+?,state='排队中',feedback=?,
+                  intensity=?,body=?,error='',phase='等待后台接收',stop=0,updated=?,version=version+1,
+                  total=?,done=? WHERE id=?""",
+                    (
+                        int(fresh),
+                        feedback or ("" if fresh else r["feedback"]),
+                        intensity,
+                        encode(job),
+                        time.time(),
+                        *report_stats(job),
+                        key,
+                    ),
+                )
+            else:
+                raise ValueError("不支持的操作")
+            event(c, key, action)
+
+    def listing(
+        self, scope="home", query="", status="", folder=None, days=7, offset=0, limit=50, asc=False
+    ):
+        filters = ["deleted=''"]
+        args = []
+        if scope == "library":
+            filters.append("published>0")
+            if folder is not None:
+                filters.append("folder=?")
+                args.append(folder)
+            if status:
+                filters.append("value=?")
+                args.append(status)
+        else:
+            filters.append("(state!='已完成' OR ended>=?)")
+            args.append(time.time() - days * 86400)
+            if status:
+                filters.append("state=?")
+                args.append(status)
+        if query:
+            filters.append("instr(lower(title||' '||summary),lower(?))>0")
+            args.append(query)
+        where = " WHERE " + " AND ".join(filters)
+        order = ("ended" if scope == "library" else "(state='已完成') ASC, updated") + (
+            " ASC" if asc else " DESC"
+        )
+        with self.connect() as c:
+            c.execute("BEGIN")
+            cols = "id,eta,title,state,phase,done,total,summary,value,folder,version,ended,updated,stop,published,error,intensity,target"
+            rows = [
+                dict(r)
+                for r in c.execute(
+                    "SELECT " + cols + " FROM jobs" + where + " ORDER BY " + order + ",id LIMIT ? OFFSET ?",
+                    (*args, limit, offset),
+                )
+            ]
+            return {
+                "rows": rows,
+                "total": c.execute("SELECT count(*) FROM jobs" + where, args).fetchone()[0],
+                "archived": c.execute(
+                    "SELECT count(*) FROM jobs WHERE published>0 AND deleted=''"
+                ).fetchone()[0],
+                "folders": json.loads(first(c, "SELECT value FROM prefs WHERE key='folders'")["value"]),
+                "seq": c.execute("SELECT coalesce(max(seq),0) FROM events").fetchone()[0],
+            }
+
+    def detail(self, key, revision=0):
+        with self.connect() as c:
+            c.execute("BEGIN")
+            r = first(c, "SELECT * FROM jobs WHERE id=? AND deleted=''", (key,))
+            if revision:
+                r["body"] = first(
+                    c, "SELECT body FROM reports WHERE job=? AND revision=?", (key, revision)
+                )["body"]
+            r["history"] = [
+                dict(x)
+                for x in c.execute(
+                    "SELECT revision,created FROM reports WHERE job=? ORDER BY revision DESC", (key,)
+                )
+            ]
+        r["body"] = json.loads(r["body"])
+        for name in ("owner", "lease", "request", "digest"):
+            r.pop(name, None)
+        return r
+
+    def batch(self, scope, action, records, value):
+        table, col = ("hosts", "name") if scope == "resources" else ("jobs", "id")
+        with self.connect(True) as c:
+            if action == "undo":
+                previous = first(c, "SELECT * FROM trash WHERE token=? AND restored=0", (value,))
+                if previous["scope"] != scope:
+                    raise ValueError("撤销范围不匹配")
+                count = c.execute(
+                    "UPDATE " + table + " SET deleted='', version=version+1 WHERE deleted=?", (value,)
+                ).rowcount
+                if previous["binding"] and count:
+                    c.execute(
+                        "UPDATE prefs SET value=? WHERE key='target' AND value=''", (previous["binding"],)
+                    )
+                c.execute("UPDATE trash SET restored=1 WHERE token=?", (value,))
+                event(c, "", action)
+                return {"count": count}
+            if not records:
+                raise ValueError("没有选择记录")
+            token = uid()
+            binding = ""
+            for key, v in records.items():
+                r = first(c, f"SELECT * FROM {table} WHERE {col}=? AND deleted='' AND version=?", (key, v))
+                if table == "jobs" and scope == "library" and not r["published"]:
+                    raise ValueError("仅支持归档论文")
+                if action == "delete":
+                    if table == "jobs" and (
+                        r["state"] in ("进行中", "排队中") or json.loads(r["body"]).get("dispatch")
+                    ):
+                        raise ValueError("请先暂停任务并核实远端已停止，再删除")
+                    if table == "hosts":
+                        if c.execute(
+                            """SELECT 1 FROM jobs WHERE (target=? OR instr(target,?||'#')=1)
+                         AND state NOT IN ('已完成','已暂停') AND deleted=''""",
+                            (key, key),
+                        ).fetchone():
+                            raise ValueError("主机仍有关联任务，请先停稳")
+                        target = first(c, "SELECT value FROM prefs WHERE key='target'")["value"]
+                        if target.split("#")[0] == key:
+                            binding = target
+                            c.execute("UPDATE prefs SET value='' WHERE key='target'")
+                    c.execute(f"UPDATE {table} SET deleted=?,version=version+1 WHERE {col}=?", (token, key))
+                elif action in ("folder", "value") and scope == "library":
+                    permitted = (
+                        json.loads(first(c, "SELECT value FROM prefs WHERE key='folders'")["value"]) + [""]
+                        if action == "folder"
+                        else ["有价值", "无价值"]
+                    )
+                    if value not in permitted:
+                        raise ValueError("分类无效")
+                    c.execute(f"UPDATE jobs SET {action}=?,version=version+1 WHERE id=?", (value, key))
+                else:
+                    raise ValueError("无效操作")
+            if action == "delete":
+                c.execute("INSERT INTO trash VALUES(?,?,?,?,0)", (token, scope, time.time(), binding))
+            event(c, "", action)
+            return {"count": len(records), "undo": token if action == "delete" else None}
