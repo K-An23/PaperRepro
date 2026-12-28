@@ -184,7 +184,7 @@ class Ledger:
                 "UPDATE jobs SET lease=? WHERE id=? AND owner=?", (time.time() + 35, key, owner)
             ).rowcount
 
-    def commit(self, row, job, phase, state="进行中", error=""):
+    def commit(self, row, job, phase, state="进行中", error="", *, recovery=False):
         key = row["id"]
         total, done = report_stats(job)
         durations = [
@@ -193,11 +193,27 @@ class Ledger:
         eta = (total - done) * sum(durations) / len(durations) if durations else 0
         now = time.time()
         with self.connect(True) as c:
-            r = first(
-                c,
-                "SELECT * FROM jobs WHERE id=? AND owner=? AND generation=?",
-                (key, row["owner"], row["generation"]),
-            )
+            if recovery:
+                # Local offline review only. Never race an active worker or overwrite a newer revision.
+                r = first(
+                    c,
+                    """SELECT * FROM jobs WHERE id=? AND version=? AND generation=?
+                    AND owner IS NULL AND state='已中断' AND deleted=''""",
+                    (key, row["version"], row["generation"]),
+                )
+                if (
+                    state not in ("已完成", "已中断")
+                    or json.loads(r["body"]).get("dispatch")
+                    or not total
+                    or (state == "已完成" and (total != done or not job.get("measurements")))
+                ):
+                    raise ValueError("无法恢复未核验或仍在执行的实验")
+            else:
+                r = first(
+                    c,
+                    "SELECT * FROM jobs WHERE id=? AND owner=? AND generation=?",
+                    (key, row["owner"], row["generation"]),
+                )
             if r["stop"] and state in ("进行中", "已完成") and not job.get("dispatch"):
                 state, phase = "已暂停", "已保存，下次从此处继续"
             published = r["published"]
@@ -334,7 +350,8 @@ class Ledger:
         if query:
             fields = ("venue", "authors", "run_note", "arxiv_id", "problem", "source_filename")
             search = "||' '||".join(
-                ["title", "summary"] + [f"coalesce(json_extract(body,'$.{field}'),'')" for field in fields]
+                ["title", "summary"]
+                + [f"coalesce(json_extract(body,'$.{field}'),'')" for field in fields]
             )
             filters.append(f"instr(lower({search}),lower(?))>0")
             args.append(query)
@@ -420,7 +437,9 @@ class Ledger:
             token = uid()
             binding = ""
             for key, v in records.items():
-                r = first(c, f"SELECT * FROM {table} WHERE {col}=? AND deleted='' AND version=?", (key, v))
+                r = first(
+                    c, f"SELECT * FROM {table} WHERE {col}=? AND deleted='' AND version=?", (key, v)
+                )
                 if table == "jobs" and scope == "library" and not r["published"]:
                     raise ValueError("仅支持归档论文")
                 if action == "delete":
@@ -439,10 +458,13 @@ class Ledger:
                         if target.split("#")[0] == key:
                             binding = target
                             c.execute("UPDATE prefs SET value='' WHERE key='target'")
-                    c.execute(f"UPDATE {table} SET deleted=?,version=version+1 WHERE {col}=?", (token, key))
+                    c.execute(
+                        f"UPDATE {table} SET deleted=?,version=version+1 WHERE {col}=?", (token, key)
+                    )
                 elif action in ("folder", "value") and scope == "library":
                     permitted = (
-                        json.loads(first(c, "SELECT value FROM prefs WHERE key='folders'")["value"]) + [""]
+                        json.loads(first(c, "SELECT value FROM prefs WHERE key='folders'")["value"])
+                        + [""]
                         if action == "folder"
                         else ["有价值", "无价值"]
                     )

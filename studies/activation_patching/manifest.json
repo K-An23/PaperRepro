@@ -1,0 +1,122 @@
+{
+  "xl": {
+    "repo": "openai-community/gpt2-xl",
+    "revision": "15ea56dee5df4983c59b2538573817e1667135e2",
+    "files": {
+      "config.json": {
+        "rfilename": "config.json",
+        "blobId": "932bdee9f4b3878f7f285187564b46f256243aff",
+        "size": 689
+      },
+      "model.safetensors": {
+        "rfilename": "model.safetensors",
+        "blobId": "f1e0d6d90a77965d9fa2155975eaed4bc7ef63b4",
+        "size": 6431829964,
+        "lfs": {
+          "sha256": "0f8b28eb05a8075f48b61b6f35332978c74fc7763fa9fb4051a1c30511736a6a",
+          "size": 6431829964,
+          "pointerSize": 135
+        }
+      },
+      "tokenizer.json": {
+        "rfilename": "tokenizer.json",
+        "blobId": "4b988bccc9dc5adacd403c00b4704976196548f8",
+        "size": 1355256
+      }
+    }
+  },
+  "large": {
+    "repo": "openai-community/gpt2-large",
+    "revision": "32b71b12589c2f8d625668d2335a01cac3249519",
+    "files": {
+      "config.json": {
+        "rfilename": "config.json",
+        "blobId": "31587029033088429a7e344901883fa792f75bcc",
+        "size": 666
+      },
+      "model.safetensors": {
+        "rfilename": "model.safetensors",
+        "blobId": "38a4be5e47ab28021c216f549487b8d5a5f9a02e",
+        "size": 3247159078,
+        "lfs": {
+          "sha256": "5f47f3e12f91cd33b662ce7e433b6150ad5512b5884a2cee961b50e9c3bbebce",
+          "size": 3247159078,
+          "pointerSize": 135
+        }
+      },
+      "tokenizer.json": {
+        "rfilename": "tokenizer.json",
+        "blobId": "4b988bccc9dc5adacd403c00b4704976196548f8",
+        "size": 1355256
+      }
+    }
+  },
+  "j": {
+    "repo": "EleutherAI/gpt-j-6b",
+    "revision": "b71ae8bc86cac13154e03e92b5855203086b722e",
+    "files": {
+      "config.json": {
+        "rfilename": "config.json",
+        "blobId": "b9fb70c0b6933a55a80b1baa5a68d626898d25c2",
+        "size": 836
+      },
+      "pytorch_model.bin": {
+        "rfilename": "pytorch_model.bin",
+        "blobId": "5352a74a4869b725f1f5f31eabc3610f499021bf",
+        "size": 12106053103,
+        "lfs": {
+          "sha256": "319b73584bcdd552fec914980a406cc2ee4f84affaf34bd8ed87fbe14bbba28e",
+          "size": 12106053103,
+          "pointerSize": 136
+        }
+      },
+      "tokenizer.json": {
+        "rfilename": "tokenizer.json",
+        "blobId": "47ffebc226205cbdaf3d3047c0b7f64b67620deb",
+        "size": 1373465
+      }
+    }
+  },
+  "attn": {
+    "repo": "NeelNanda/Attn_Only_4L512W_C4_Code",
+    "revision": "f92b3883ed8e6f34d2e15e7e69d2c361b020be42",
+    "files": {
+      "config.json": {
+        "rfilename": "config.json",
+        "blobId": "e62cd2ca36a533816e453407c518733b7b982cc2",
+        "size": 1278
+      },
+      "model_final.pth": {
+        "rfilename": "model_final.pth",
+        "blobId": "b31b3bfcd0d1cdb9171b78516079ca886806baf3",
+        "size": 220821382,
+        "lfs": {
+          "sha256": "80d3c64c1e56d43566af37daff34ed83e49e1d9220f4cab45d824c55923179d2",
+          "size": 220821382,
+          "pointerSize": 134
+        }
+      }
+    }
+  },
+  "digits": {
+    "repo": "NeelNanda/gpt-neox-tokenizer-digits",
+    "revision": "0f6671571a20be9756b9991d978047c03b75e749",
+    "files": {
+      "special_tokens_map.json": {
+        "rfilename": "special_tokens_map.json",
+        "blobId": "2befc18977179209313b1a1f77867eb671352cc5",
+        "size": 81
+      },
+      "tokenizer.json": {
+        "rfilename": "tokenizer.json",
+        "blobId": "b9caea3dc229944cf75375cf9d774ea813116df5",
+        "size": 2037698
+      },
+      "tokenizer_config.json": {
+        "rfilename": "tokenizer_config.json",
+        "blobId": "db27d60d31c18a514dcf39e8383ef6cd285e89fd",
+        "size": 51
+      }
+    }
+  }
+}

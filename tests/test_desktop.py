@@ -38,7 +38,8 @@ def test_session_and_routes(tmp_path):
         )
         assert c.post("/api/tasks/q/execute", json={"command": "test"}).status_code == 404
         assert (
-            c.post("/api/resources", json={"names": ["not registered"], "action": "add"}).status_code == 409
+            c.post("/api/resources", json={"names": ["not registered"], "action": "add"}).status_code
+            == 409
         )
         raw = pdf()
         key = c.post("/api/jobs", content=raw).json()["id"]
@@ -466,9 +467,7 @@ def test_pdf_route_chinese_overview_retry_and_metadata_sync(tmp_path, monkeypatc
     assert "arXiv:2403.00745" in r1["body"]["venue"]
 
     # 4. Verify deterministic first-page title & venue extraction
-    sample_page = (
-        "Published as a conference paper at COLM 2024\nHave Faith in Faithfulness\nMichael Hanna\nAbstract"
-    )
+    sample_page = "Published as a conference paper at COLM 2024\nHave Faith in Faithfulness\nMichael Hanna\nAbstract"
     assert extract_title_from_first_page(sample_page) == "Have Faith in Faithfulness"
     assert detect_venue_from_pages({1: sample_page})["venue"] == "COLM 2024"
     assert (
@@ -492,7 +491,10 @@ def test_paper_metadata_does_not_promote_a_reference_or_model_guess():
         "citation": "fabricated",
         "bibtex": "@inproceedings{wrong}",
     }
-    pages = {1: title + "\nAbstract\nWe compare with arXiv:2403.00745.", 2: "References\narXiv:2403.17806"}
+    pages = {
+        1: title + "\nAbstract\nWe compare with arXiv:2403.00745.",
+        2: "References\narXiv:2403.17806",
+    }
     enrich_job_metadata(j, pages=pages, uploaded_via_ui=True)
     assert j["title"] == title and not j["arxiv_id"] and not j["venue_verified"]
     assert not j["year"] and "year" not in j["bibtex"] and "2026" not in j["bibtex"]
@@ -620,3 +622,50 @@ def test_original_source_and_citation_are_independent_of_experiment_label():
     assert j["pdf_source"] == "本机上传 · 我的上传.pdf"
     assert j["external_url"].endswith("2402.09353v6") and "PMLR" in j["citation"]
     assert j["venue"] == "ICML 2024" and "RTX" not in j["citation"]
+
+
+def test_recovery_excludes_stale_snapshots_and_incomplete_results(db):
+    key = db.submit("a" * 64, "offline", "标准")
+    row = db.claim("worker")
+    job = {"items": [{"status": "待执行"}], "conclusion": "复核", "value": "有价值"}
+    db.commit(row, job, "待处理", "已中断")
+    old = db.detail(key)
+    with pytest.raises(ValueError):
+        db.commit(old, job, "归档", "已完成", recovery=True)
+    db.commit(old, job, "部分完成", "已中断", recovery=True)
+    job["items"][0]["status"] = "达标"
+    job["measurements"] = {"run": "evidence"}
+    with pytest.raises(ValueError):
+        db.commit(old, job, "归档", "已完成", recovery=True)
+    db.commit(db.detail(key), job, "归档", "已完成", recovery=True)
+    assert db.detail(key)["published"] == 1
+    with pytest.raises(ValueError):
+        db.commit(db.detail(key), job, "归档", "已完成", recovery=True)
+
+
+def test_environment_failure_does_not_finish_or_reprobe_every_item(db, monkeypatch):
+    key = db.submit("a" * 64, "offline", "标准")
+    job = study.Study(db, db.claim("test"))
+    job.job["items"] = [
+        dict(
+            mode="python",
+            title=str(i),
+            trials=[],
+            status="无法进行",
+            conclusion="没有可用的隔离执行环境或 GPU 显存不足。",
+        )
+        for i in range(3)
+    ]
+    monkeypatch.setattr(job, "read", lambda: None)
+    attempts = []
+
+    def unavailable(item):
+        attempts.append(item["title"])
+        raise study.EnvironmentUnavailable("环境暂不可用")
+
+    monkeypatch.setattr(job, "python", unavailable)
+    job.work()
+    r = db.detail(key)
+    assert r["state"] == "已中断" and r["done"] == 0 and r["published"] == 0
+    assert attempts == ["0"]
+    assert all(x["status"] == "待执行" for x in r["body"]["items"])

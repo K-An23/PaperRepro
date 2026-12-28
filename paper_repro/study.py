@@ -127,6 +127,10 @@ class Blocked(Exception):
     pass
 
 
+class EnvironmentUnavailable(RuntimeError):
+    """A recoverable infrastructure issue is not evidence against the paper."""
+
+
 def ssh(host):
     if host not in aliases():
         raise ValueError("请选择已配置、已核验指纹的 SSH 别名")
@@ -314,7 +318,9 @@ class Study:
             batches[-1][i] = text
         plans = j.setdefault("plans", [])
         prior = (
-            self.db.detail(self.key, j["baseline"])["body"] if j.get("baseline") else j.get("imported", {})
+            self.db.detail(self.key, j["baseline"])["body"]
+            if j.get("baseline")
+            else j.get("imported", {})
         )
         for i, pages in enumerate(batches):
             if i < len(plans):
@@ -401,7 +407,11 @@ class Study:
             if record:
                 j["publication"] = record
                 enrich_job_metadata(
-                    j, pages=self.pages, pdf_meta=pdf_meta, digest=self.row["digest"], uploaded_via_ui=True
+                    j,
+                    pages=self.pages,
+                    pdf_meta=pdf_meta,
+                    digest=self.row["digest"],
+                    uploaded_via_ui=True,
                 )
         self.task.title = j["title"]
         self.save("已核验实验清单")
@@ -510,6 +520,11 @@ class Study:
     def choose_sandbox(self, item):
         if item.get("device"):
             return item["device"]
+        image = os.getenv("PAPER_REPRO_IMAGE", "")
+        if not image:
+            raise EnvironmentUnavailable(
+                "尚未配置可信实验镜像 PAPER_REPRO_IMAGE，已保留实验计划。配置后继续即可。"
+            )
         with self.db.connect() as c:
             hosts = [LOCAL] + [
                 x[0] for x in c.execute("SELECT name FROM hosts WHERE deleted=''") if x[0] != LOCAL
@@ -528,11 +543,10 @@ class Study:
                 if item["vram"] and g["free"] >= item["vram"] * 1024 and g["usage"] <= 10:
                     choices.append((g["free"], host, g["uuid"]))
         if not choices:
-            raise Blocked("没有可用的隔离执行环境或 GPU 显存不足。请核对 Docker、设备占用和原文配置。")
+            raise EnvironmentUnavailable(
+                "没有可用的隔离执行环境或 GPU 显存不足。请核对 Docker、设备占用和原文配置。"
+            )
         _, host, gpu = max(choices)
-        image = os.getenv("PAPER_REPRO_IMAGE", "")
-        if not image:
-            raise Blocked("未配置可信的实验镜像摘要 PAPER_REPRO_IMAGE，已阻止生成代码直接在宿主机上运行。")
         item["device"] = {"host": host, "gpu": gpu, "image": image}
         return item["device"]
 
@@ -661,9 +675,26 @@ class Study:
     def process(self):
         self.read()
         j = self.job
+        for item in j["items"]:
+            if (
+                item.get("status") == "无法进行"
+                and not item.get("blocked")
+                and item.get("conclusion", "").startswith(
+                    ("没有可用的隔离执行环境", "未配置可信的实验镜像摘要")
+                )
+            ):
+                item.update(status="待执行", conclusion="")
         while True:
+            unavailable = None
             for x in j["items"]:
                 if x.get("status") in ("达标", "未达标", "无法进行"):
+                    continue
+                if (
+                    unavailable
+                    and x["mode"] != "numeric"
+                    and not x.get("device")
+                    and not x.get("blocked")
+                ):
                     continue
                 x["status"] = "进行中"
                 self.save(x["title"])
@@ -677,8 +708,15 @@ class Study:
                         self.python(x)
                 except Blocked as exc:
                     x.update(status="无法进行", conclusion=str(exc))
+                except EnvironmentUnavailable as exc:
+                    x.update(status="待执行", conclusion=str(exc))
+                    unavailable = exc
+                    self.save("等待可用的实验环境")
+                    continue
                 x["elapsed"] = round(time.time() - start, 2)
                 self.save("已核对 " + x["title"])
+            if unavailable:
+                raise unavailable
             self.save("Codex 复核统计证据与归因")
             findings = self.ask(
                 SUMMARY

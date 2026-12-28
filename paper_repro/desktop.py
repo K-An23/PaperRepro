@@ -105,6 +105,8 @@ def import_history(db):
         path = folder / "research.json"
         try:
             j = json.loads(path.read_text(encoding="utf8")) if path.exists() else legacy(t, folder)
+            if not j.get("items") and not t.metrics and not (t.pdf_path and Path(t.pdf_path).is_file()):
+                continue
             j.update(title=t.title, repo=t.repo_url, folder=str(folder), legacy=True)
             if not j.get("source"):
                 j["source"] = (
@@ -312,7 +314,7 @@ def create_app(workspace=None, *, workers=2):
                     await asyncio.to_thread(p.wait, timeout=8)
                 pool.shutdown(wait=False, cancel_futures=True)
 
-    app = FastAPI(title="PaperRepro API", version="0.7.1", docs_url=None, redoc_url=None, lifespan=lifespan)
+    app = FastAPI(title="PaperRepro API", version="0.7.2", docs_url=None, redoc_url=None, lifespan=lifespan)
     app.state.db = db
 
     @app.middleware("http")
@@ -389,7 +391,7 @@ def create_app(workspace=None, *, workers=2):
 
     @app.get("/api/health")
     def health():
-        return {"status": "ok", "version": "0.7.1", "workers": sum(p.poll() is None for p in children)}
+        return {"status": "ok", "version": "0.7.2", "workers": sum(p.poll() is None for p in children)}
 
     @app.post("/api/jobs", status_code=202)
     async def submit(request: Request, intensity: Intensity = "标准"):

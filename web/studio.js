@@ -141,6 +141,7 @@ function go(next, key = "") {
   revision = 0;
   route = next;
   if (key) selected = key;
+  history.replaceState(null, "", route === "report" ? "?report=" + encodeURIComponent(selected) : location.pathname);
   const dashboard = route === "home" || route === "report";
   $("dash").hidden = !dashboard;
   $("back").hidden = route !== "report";
@@ -165,7 +166,16 @@ async function refresh() {
     else machines();
     return;
   }
-  if (route === "report") return loadDetail(seq);
+  if (route === "report") {
+    try {
+      return await loadDetail(seq);
+    } catch (e) {
+      if (seq !== serial) return;
+      go("library");
+      toast("无法打开报告，已返回知识库。" + e.message);
+      return;
+    }
+  }
   const args = new URLSearchParams({
     scope: route,
     query: $(lib ? "libquery" : "find").value.trim(),
@@ -691,7 +701,8 @@ function renderRows() {
           esc(x.title) +
           "<small>" +
           esc(x.kind || "历史实验") +
-          (x.trials?.length > 1 && x.trials[0]?.axis ? "　↗ 查看曲线" : "") +
+          (x.basis ? " · " + esc(x.basis) : "") +
+          (x.maps?.length ? "　↗ 查看热图" : x.series?.length || (x.trials?.length > 1 && x.trials[0]?.axis) ? "　↗ 查看曲线" : "") +
           "</small></td><td>" +
           badge(x.status) +
           "</td><td>" +
@@ -780,12 +791,66 @@ function readPoint() {
   ];
   $("readout").textContent = t.axis + " = " + t.k + "　实测 " + num(t.mean) + "　论文 " + num(t.target);
 }
+function drawMeasurements(item) {
+  const panel = $("measured");
+  if (!panel) return;
+  const maps = item.maps || [], rows = maps.length ? maps : item.series;
+  const limit = maps.length ? 1 : 2;
+  const choices = rows.filter((_, i) => i % limit === 0).map((v,i) =>
+    '<option value="'+i+'">'+esc(rows.slice(i*limit,(i+1)*limit).map(v=>v.label).join(" / "))+'</option>'
+  );
+  panel.innerHTML = '<select aria-label="选择测量条件">'+choices.join("")+'</select><div class=trace></div><p class=reading></p>';
+  const picker = panel.querySelector("select"), trace=panel.querySelector(".trace"), readout=panel.querySelector(".reading");
+  function paint() {
+    const first = Number(picker.value) * limit, shown=rows.slice(first, first + limit);
+    const values=shown.flatMap(v=>v.values.flat());
+    const hi=Math.max(...values,0), lo=Math.min(...values,0);
+    const colors=["#61e6cb","#bea5ff"];
+    const format=v=>Number(v.toPrecision(5));
+    if (maps.length) {
+      const data=shown[0].values, ny=data.length,nx=data[0].length;
+      const label=(r,c)=> ny===32 ? "头 "+Math.floor(r/8)+"."+r%8+" · 位置 "+c :
+          ny===6 ? ["主体首词","主体中间词","主体末词","后继词","其余词","句末"][r]+" · 第 "+c+" 层" :
+          "第 "+r+" 层 · 头 "+c;
+      const level=Math.max(hi,-lo,1e-10);
+      trace.innerHTML='<small>紫色为负，青色为正。点击色块查看数值。</small><svg viewBox="0 0 560 300" role=img aria-label="干预效应热图">'+
+        data.map((row,r)=>row.map((v,c)=>'<rect x="'+(42+510*c/nx)+'" y="'+(8+258*r/ny)+'" width="'+(510/nx-0.6)+'" height="'+(258/ny-0.6)+'" fill="'+colors[Number(v<0)]+'" opacity="'+(0.13+0.87*Math.sqrt(Math.abs(v)/level))+'" data-cell="'+r+','+c+'"/>').join("")+
+        (ny===32 && r%4 ? "" : '<text x="2" y="'+(12+258*(r+0.5)/ny)+'">'+(ny===32?Math.floor(r/8)+"."+r%8:ny===6?["首","中","末","后","余","尾"][r]:r)+'</text>')).join("")+
+        data[0].map((_,i)=>i%Math.ceil(nx/12)?"":'<text x="'+(42+510*(i+0.5)/nx)+'" y="286" text-anchor="middle">'+i+'</text>').join("")+'</svg>';
+      function show(r,c){readout.textContent=label(r,c)+"　实测 "+format(data[r][c]);}
+      function cell(e){if(e.target.dataset.cell) show(...e.target.dataset.cell.split(",").map(Number));}
+      trace.onclick=trace.onpointermove=cell;
+      show(0,0);
+    } else {
+      const n=shown[0].values.length, x=i=>76+454*i/(n-1), y=v=>18+164*(hi-v)/(hi-lo || 1);
+      trace.innerHTML='<svg viewBox="0 0 550 216" role=img aria-label="逐层干预效应">'+
+        [hi,lo,0].filter((v,i,a)=>a.slice(0,i).every(w=>Math.abs(y(v)-y(w))>16)).map(v=>'<path d="M76 '+y(v)+'H530" stroke="#40526c"/><text x="0" y="'+(4+y(v))+'">'+Number(v.toPrecision(3))+'</text>').join("")+
+        shown.map((row,j)=>'<polyline stroke="'+colors[j]+'" fill="none" stroke-width="2.5" points="'+row.values.map((v,i)=>x(i)+","+y(v)).join(" ")+'"/>').join("")+
+        shown[0].values.map((_,i)=>i%Math.ceil(n/10)?"":'<text x="'+x(i)+'" y="204">'+i+'</text>').join("")+
+        '</svg><input aria-label="选择层号" type=range min=0 max="'+(n-1)+'" value=0>';
+      const slider=trace.querySelector("input");
+      slider.oninput=()=>{readout.innerHTML="第 "+slider.value+" 层　"+shown.map((v,i)=>'<span style="color:'+colors[i]+'">'+esc(v.label)+" "+format(v.values[+slider.value])+'</span>').join("　")};
+      slider.oninput();
+      trace.querySelector("svg").onclick=e=>{
+        const box=e.currentTarget.getBoundingClientRect();
+        slider.value=Math.round(((e.clientX-box.left)*550/box.width-76)*(n-1)/454);
+        slider.oninput();
+      };
+    }
+  }
+  picker.onchange=paint;
+  const primary = Array.from(picker.options).findIndex(o=>o.textContent.includes("窗口 5"));
+  if (primary >= 0) picker.selectedIndex = primary;
+  paint();
+}
+
 function openItem(i) {
   const x = current.body.items[i],
     trials = x.trials || [],
     index = visible.findIndex((a) => a.i === i);
   drawer.dataset.index = i;
-  drawer.classList.toggle("wide", trials.length > 1);
+  const measured = x.maps?.length || x.series?.length;
+  drawer.classList.toggle("wide", trials.length > 1 || !!measured);
   drawer.innerHTML =
     "<div class=row>" +
     btn("close", "× 关闭") +
@@ -796,9 +861,10 @@ function openItem(i) {
     esc(x.title) +
     "</h2>" +
     badge(x.status) +
+    (x.basis ? "　" + esc(x.basis) : "") +
     "<div class=report>" +
     esc(x.conclusion || resultText(x)) +
-    (x.result && x.conclusion ? "<p>历史实测　" + esc(x.result) + "</p>" : "") +
+    (x.result && x.conclusion ? "<p>实测　" + esc(x.result) + "</p>" : "") +
     "</div><p><b>原文依据　</b>" +
     esc(x.reference) +
     "　" +
@@ -819,13 +885,11 @@ function openItem(i) {
             .join("、")
         : esc("PDF 第 " + x.pages.join("、") + " 页")
       : "") +
-    "</p><p>" +
+    "</p><p class=verification>" +
     esc(x.verification) +
     "</p>" +
-    curve(trials) +
-    "<h3>实验设置 · 已记录 " +
-    trials.length +
-    " 组</h3><p>" +
+    (measured ? '<div class="graph" id="measured"></div>' : curve(trials)) +
+    (trials.length ? "<h3>实验设置 · 已记录 " + trials.length + " 组</h3><p>" : "<h3>实验设置</h3><p>") +
     esc(x.parameters || "详见运行记录") +
     "</p>" +
     (x.downloads || [])
@@ -873,6 +937,7 @@ function openItem(i) {
       )
       .join("") +
     (x.script || x.command ? "<pre>" + esc(x.script) + "\n" + esc(x.command) + "</pre>" : "");
+  if (measured) drawMeasurements(x);
   if ($("slider")) {
     $("slider").oninput = readPoint;
     readPoint();
@@ -1198,4 +1263,6 @@ feed.onmessage = () => {
   if (!dialog.open && !drawer.open) refresh();
 };
 dialog.onclose = drawer.onclose = () => refresh();
-go("home");
+const requestedReport = new URLSearchParams(location.search).get("report");
+if (requestedReport && /^[\w-]{1,100}$/.test(requestedReport)) go("report", requestedReport);
+else go("home");

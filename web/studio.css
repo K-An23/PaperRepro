@@ -3236,3 +3236,11 @@ button.tiny {
 #provenance .citeActions {
   align-items: center;
 }
+
+#drawer .verification { white-space: pre-line; overflow-wrap: anywhere; }
+#measured select { width: 100%; max-width: 100%; margin-bottom: 12px; }
+#measured svg { display: block; width: 100%; height: auto; cursor: crosshair; }
+#measured text { fill: #c6d3f2; font-size: 13px; }
+#measured input { display: block; width: 100%; margin-inline: 0; padding-inline: 0; }
+#measured rect:hover { stroke: white; opacity: 1; }
+#measured .reading { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
