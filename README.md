@@ -1,5 +1,7 @@
 # PaperRepro 0.7.2 · 论文复现实验工作台
 
+![PaperRepro 上传论文并选择复现搜索强度](docs/images/interface.png)
+
 在 Windows 项目目录双击 [PaperRepro.exe](PaperRepro.exe)，打开 [本机工作台](http://127.0.0.1:8791/)。启动器使用同目录源码和已安装依赖的 .venv。关闭网页后实验继续。再次启动会复用服务，切换版本前先暂停任务，待保存完成后退出旧服务。启动日志位于 D:/ZIAN_Cache/PaperRepro/launcher/backend.log。
 
 ## 第一次试用
