@@ -580,6 +580,7 @@ async function loadDetail(seq) {
     esc(j.folder || "准备中") +
     "</code></div>";
   $("runmeta").innerHTML =
+    (j.superseded_by ? '<p class="warn">这是一份较早中断的任务。后续任务已继续执行相关实验，<a href="?report=' + encodeURIComponent(j.superseded_by) + '">查看后续完整报告 ↗</a>。旧任务中的状态保留当时的记录。</p>' : "") +
     (r.error ? "<p class=warn>" + esc(r.error) + "</p>" : "") +
     (j.blank?.length
       ? "<p class=warn>第 " + esc(j.blank.join("、")) + " 页未提取到文字，可能需要 OCR。</p>"

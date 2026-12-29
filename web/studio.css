@@ -3244,3 +3244,11 @@ button.tiny {
 #measured input { display: block; width: 100%; margin-inline: 0; padding-inline: 0; }
 #measured rect:hover { stroke: white; opacity: 1; }
 #measured .reading { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+
+/* Let the report and dashboard grow, while keeping a bounded scrollable experiment table. */
+#dash.layout { height: auto; min-height: calc(100dvh - 67px); }
+#dash.layout main { height: auto; overflow: visible; }
+#dash .scroller, #dash.reading .scroller { height: clamp(500px, 70vh, 900px); }
+@media (max-width: 850px) {
+  #dash .scroller, #dash.reading .scroller { height: clamp(440px, 70vh, 700px); }
+}
