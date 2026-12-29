@@ -51,3 +51,14 @@
 ~~~
 
 测试覆盖本机访问边界、重复提交、并发领取、过期回执、暂停与恢复、设备冲突、资源校验、报告修订、批量事务、备份与旧版兼容。自动化测试中模拟的模型与容器不代表真实大模型训练已经验收。
+
+## Agent CLI
+
+在项目根目录使用 Python 3.10+ 标准库。读取本机运行中的桌面工作台，默认端口 8791，可用 PAPER_REPRO_PORT 指定。jobs 分页查看最近任务，report 读取单个结果摘要。会话只保存在内存中。
+
+```text
+python agent_cli.py --help
+python agent_cli.py status
+```
+
+可用命令为 `status | jobs [--offset N] | report ID`。成功输出 JSON，帮助输出文本。退出码 0 表示成功，1 表示运行失败，2 表示参数错误。
