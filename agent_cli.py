@@ -81,10 +81,11 @@ def main():
         items = [pick(x, "id name title kind state status metric value error") for x in (body.get("items") or [])]
         return {"id": row.get("id"), "total": len(items), "items": items}
     if args.command == "failures":
+        bad_states = ("failed", "error", "blocked", "未达标", "无法进行", "失败", "出错", "阻塞")
         failed_items = [
-            pick(x, "id name title state status error")
+            pick(x, "id name title kind state status error")
             for x in (body.get("items") or [])
-            if str(x.get("state") or x.get("status") or "").lower() in ("failed", "error", "blocked") or x.get("error")
+            if str(x.get("state") or x.get("status") or "").lower() in bad_states or x.get("error")
         ]
         return {
             "id": row.get("id"),
