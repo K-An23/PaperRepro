@@ -34,20 +34,29 @@ ROOT = Path(__file__).resolve().parent
 
 
 def main():
-    cli = argparse.ArgumentParser(description="读取本机运行中的桌面工作台，默认端口 8791，可用 PAPER_REPRO_PORT 指定。jobs 分页查看最近任务，report 读取单个结果摘要。会话只保存在内存中。", usage="python agent_cli.py status | jobs [--offset N] | report ID")
+    cli = argparse.ArgumentParser(
+        description="读取本机运行中的桌面工作台，默认端口 8791，可用 PAPER_REPRO_PORT 指定。所有查询严格只读；会话只保存在内存中。",
+        usage="python agent_cli.py status | jobs [--offset N] | report ID [--export FILE] [--yes] | experiments ID | failures ID | resources",
+    )
     sub = cli.add_subparsers(dest="command", required=True)
     sub.add_parser("status")
     sub.add_parser("jobs").add_argument("--offset", type=int, default=0)
-    sub.add_parser("report").add_argument("id")
+    rep = sub.add_parser("report")
+    rep.add_argument("id")
+    rep.add_argument("--export", dest="export_path", default="")
+    rep.add_argument("--yes", action="store_true")
+    sub.add_parser("experiments").add_argument("id")
+    sub.add_parser("failures").add_argument("id")
+    sub.add_parser("resources")
     args = cli.parse_args()
-    port = int(os.getenv("PAPER_REPRO_PORT","8791"))
+    port = int(os.getenv("PAPER_REPRO_PORT", "8791"))
     info = request(port, "/api/health")
     if info.get("status") != "ok" or "workers" not in info:
         raise RuntimeError("无法识别 PaperRepro 桌面服务")
     if args.command == "status":
         return pick(info, "status version workers")
     fields = "id title phase state done total updated ended version"
-    if args.command == "report" and not re.fullmatch(r"[A-Za-z0-9_-]+", args.id):
+    if args.command in ("report", "experiments", "failures") and not re.fullmatch(r"[A-Za-z0-9_-]+", args.id):
         cli.error("任务 ID 无效")
     if args.command == "jobs" and args.offset < 0:
         cli.error("起始条数不能为负")
@@ -55,9 +64,47 @@ def main():
     if args.command == "jobs":
         page = request(port, "/api/jobs?days=365&offset=" + str(args.offset), session)
         return {"total": page["total"], "rows": [pick(item, fields) for item in page["rows"]]}
+    if args.command == "resources":
+        data = request(port, "/api/resources", session)
+        hosts = []
+        for h in data.get("hosts") or []:
+            body = h.get("body") or {}
+            hosts.append({
+                "name": h.get("name"),
+                "gpus": [pick(g, "name uuid memory_total_mb status") for g in (body.get("gpus") or [])],
+                "gpu_count": len(body.get("gpus") or []),
+            })
+        return {"target": data.get("target") or "", "hosts": hosts}
     row = request(port, "/api/jobs/" + args.id, session)
-    return {**pick(row, fields + " summary conclusion value error"),
-            **pick(row.get("body") or {}, "conclusion problem run_note")}
+    body = row.get("body") or {}
+    if args.command == "experiments":
+        items = [pick(x, "id name title kind state status metric value error") for x in (body.get("items") or [])]
+        return {"id": row.get("id"), "total": len(items), "items": items}
+    if args.command == "failures":
+        failed_items = [
+            pick(x, "id name title state status error")
+            for x in (body.get("items") or [])
+            if str(x.get("state") or x.get("status") or "").lower() in ("failed", "error", "blocked") or x.get("error")
+        ]
+        return {
+            "id": row.get("id"),
+            "state": row.get("state"),
+            "error": row.get("error") or body.get("error") or "",
+            "failed_items": failed_items,
+            "failed_count": len(failed_items),
+        }
+    out = {
+        **pick(row, fields + " summary conclusion value error can_resume"),
+        **pick(body, "conclusion problem run_note"),
+    }
+    if args.export_path:
+        target = Path(args.export_path).expanduser()
+        if target.exists() and not args.yes:
+            raise RuntimeError(f"目标文件已存在：{target}（确认覆盖请加 --yes）")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
+        return {"exported": str(target), "id": out.get("id"), "bytes": target.stat().st_size}
+    return out
 
 
 if __name__ == "__main__":
